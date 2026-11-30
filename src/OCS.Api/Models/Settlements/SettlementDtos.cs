@@ -58,6 +58,7 @@ public sealed record PayoutDto(
     Guid? CreatedByEmployeeId, Guid? ApprovedByEmployeeId, Guid? RejectedByEmployeeId,
     DateTimeOffset? RejectedAt, string? RejectionReason,
     string? CreatedByName, string? ApprovedByName, string? RejectedByName,
+    DateTimeOffset? AutoConfirmAt = null,
     DateTimeOffset? DisputedAt = null,
     string? DisputeReason = null,
     string? DisputeStatus = null,

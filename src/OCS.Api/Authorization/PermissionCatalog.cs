@@ -25,6 +25,10 @@ public static class PermissionCatalog
     public const string ProductsLocation = "products.location.update";
     public const string ProductsLocationsManage = "products.locations.manage";
     public const string ProductsPrice = "products.price.update";
+    public const string WithdrawalRead = "withdrawals.read";
+    public const string WithdrawalApprove = "withdrawals.approve";
+    public const string WithdrawalPayment = "withdrawals.payment";
+    public const string WithdrawalHandover = "withdrawals.handover";
     public const string ExpiryRead = "expiry.read";
     public const string ExpiryReturn = "expiry.return";
     public const string ExpiryDonate = "expiry.donate";
@@ -42,9 +46,17 @@ public static class PermissionCatalog
     public const string IncidentsReview = "incidents.review";
     public const string SettlementsRead = "settlements.read";
     public const string SettlementsManage = "settlements.manage";
+    public const string ReportsRead = "reports.read";
+    public const string SettingsRead = "settings.read";
+    public const string SettingsUpdate = "settings.update";
+    public const string AuditLogsRead = "audit_logs.read";
 
     public static readonly IReadOnlyList<PermissionDefinition> All =
     [
+        new(WithdrawalRead, "Xem yêu cầu rút sớm", "Xem yêu cầu rút hàng sớm.", 1001),
+        new(WithdrawalApprove, "Duyệt rút sớm", "Duyệt và từ chối yêu cầu rút sớm.", 1002),
+        new(WithdrawalPayment, "Thu phí rút sớm", "Ghi nhận thu đủ phí rút sớm.", 1003),
+        new(WithdrawalHandover, "Giao hàng rút sớm", "Xác nhận giao hàng rút sớm.", 1004),
         new(CustomersRead, "Xem hồ sơ khách", "Tra cứu hồ sơ khách hàng.", 1),
         new(AccountsCreate, "Tạo tài khoản nội bộ", "Cấp tài khoản nhân viên.", 2),
         new(AppointmentsCreate, "Đặt lịch ký gửi", "Khách hàng tạo lịch hẹn của mình.", 3),
@@ -71,7 +83,7 @@ public static class PermissionCatalog
         new(AppointmentsOwnCancel, "Hủy lịch hẹn của mình", "Khách hàng hủy lịch hẹn của chính mình.", 24),
         new(ProductsRead, "Xem kho", "Xem sản phẩm và lịch sử kho.", 25),
         new(ProductsApprove, "Duyệt sản phẩm", "Duyệt hoặc từ chối sản phẩm.", 26),
-        new(ProductsOffer, "Đưa sản phẩm lên bán", "Đưa sản phẩm đã duyệt lên bán.", 27),
+        new(ProductsOffer, "Đưa sản phẩm lên bán", "Đưa sản phẩm đủ điều kiện lên bán, không cần duyệt kho.", 27),
         new(ProductsLocation, "Chuyển vị trí sản phẩm", "Cập nhật vị trí lưu kho.", 28),
         new(ProductsLocationsManage, "Quản lý vị trí kho", "Tạo vị trí lưu kho.", 29),
         new(ProductsPrice, "Đổi giá hàng mua đứt", "Cập nhật giá hàng mua đứt.", 30),
@@ -84,18 +96,24 @@ public static class PermissionCatalog
         new(IncidentsCreate, "Lập biên bản sự cố", "Ghi nhận sản phẩm hư hỏng hoặc thất lạc.", 37),
         new(IncidentsReview, "Duyệt biên bản sự cố", "Phê duyệt bồi thường hoặc yêu cầu kiểm tra lại.", 38),
         new(SettlementsRead, "Xem quyết toán", "Xem bảng kê và trạng thái giải ngân.", 39),
-        new(SettlementsManage, "Quản lý quyết toán", "Tạo và gửi lệnh chi trả cho người ký gửi.", 40)
+        new(SettlementsManage, "Quản lý quyết toán", "Tạo và gửi lệnh chi trả cho người ký gửi.", 40),
+        new(ReportsRead, "Xem báo cáo tài chính", "Xem KPI, báo cáo doanh thu POS, hoa hồng ký gửi, lợi nhuận thu mua và xuất CSV.", 41),
+        new(SettingsRead, "Xem cấu hình hệ thống", "Xem các tham số vận hành của cửa hàng.", 42),
+        new(SettingsUpdate, "Sửa cấu hình hệ thống", "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.", 43),
+        new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44)
     ];
 
     public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
     {
-        ManagePermissions, AccountsRoles, AccountsHistory, AccountsResetPassword, ScreenSettings
+        ManagePermissions, AccountsRoles, AccountsHistory, AccountsResetPassword, ScreenSettings,
+        SettingsRead, SettingsUpdate, AuditLogsRead
     };
 
     public static readonly IReadOnlySet<string> RequiredAdminCodes = new HashSet<string>(StringComparer.Ordinal)
     {
         ManagePermissions, ScreenSettings, AccountsRead, AccountsRoles, ScreenAccounts,
-        IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage
+        IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage,
+        ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead
     };
 
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultRolePermissions =
@@ -104,16 +122,16 @@ public static class PermissionCatalog
             ["Admin"] = RequiredAdminCodes.ToArray(),
             ["Manager"] =
             [
-                CustomersRead, CustomersUpdate, AccountsCreate, AccountsRead, AccountsUpdate, AccountsStatus,
+                WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AccountsCreate, AccountsRead, AccountsUpdate, AccountsStatus,
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
                 ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
-                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage
+                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage, ReportsRead
             ],
             ["Staff"] =
             [
-                CustomersRead, CustomersUpdate, AppointmentsStaffRead, AppointmentsStaffUpdate,
-                AppointmentsStaffReception, ProductsCreate, ProductsRead, ProductsLocation, ExpiryRead, ExpiryReturn, ExpiryDonate, ScreenPos, ScreenInventory,
+                WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AppointmentsStaffRead, AppointmentsStaffUpdate,
+                AppointmentsStaffReception, ProductsCreate, ProductsRead, ProductsOffer, ProductsLocation, ExpiryRead, ExpiryReturn, ExpiryDonate, ScreenPos, ScreenInventory,
                 ScreenConsignment, ScreenCustomers, ScreenSettlement, ScreenReports,
                 IncidentsRead, IncidentsCreate
             ],
@@ -137,6 +155,7 @@ public static class PermissionCatalog
             && permissionCode != AppointmentsCreate && !AdminOnly.Contains(permissionCode)
             && !permissionCode.StartsWith("accounts.", StringComparison.Ordinal)
             && permissionCode != IncidentsReview && permissionCode != SettlementsManage
+            && permissionCode != ReportsRead
             && permissionCode != ScreenAccounts && permissionCode != ExpiryMarkUnclaimed,
         _ => false
     });

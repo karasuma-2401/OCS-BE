@@ -152,9 +152,13 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ExpiryProcessingService>();
         services.AddScoped<IncidentService>();
         services.AddScoped<SettlementService>();
+        services.AddScoped<ReportService>();
+        services.AddScoped<SystemConfigService>();
+        services.AddScoped<AuditLogQueryService>();
         services.AddScoped<PayoutAutoCompletionJob>();
         services.AddScoped<ExpiryProcessingJob>();
         services.AddScoped<BuyoutService>();
+        services.AddScoped<EarlyWithdrawalService>();
         services.AddScoped<IFcmService, FcmNotificationService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IAppointmentService, AppointmentService>();
