@@ -169,6 +169,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IContractTemplateService, ContractTemplateService>();
         services.AddScoped<IConsignmentService, ConsignmentService>();
         services.AddScoped<ICustomerProfileService, CustomerProfileService>();
+        services.AddScoped<CustomerWorkspaceService>();
         services.AddScoped<CustomerConsignmentService>();
         services.AddScoped<PrivateProductImageStore>();
         services.AddScoped<IPaymentGatewayAdapter, VietQrQuickLinkAdapter>();
