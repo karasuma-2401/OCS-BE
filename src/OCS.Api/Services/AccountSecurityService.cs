@@ -51,10 +51,15 @@ public sealed class AccountSecurityService(AppDbContext db, IUnitOfWork unitOfWo
         await unitOfWork.AuthRepository.RevokeSessionsAsync(accountId, now, ct);
         db.AuditLogs.Add(new AuditLog
         {
-            ActorAccountId = accountId, ActorType = AuditActorType.User, Action = "DeactivateOwnAccount",
-            EntityType = "Account", EntityId = accountId.ToString(), Source = "Profile",
+            ActorAccountId = accountId,
+            ActorType = AuditActorType.User,
+            Action = "DeactivateOwnAccount",
+            EntityType = "Account",
+            EntityId = accountId.ToString(),
+            Source = "Profile",
             Changes = JsonSerializer.Serialize(new { reason = request.Reason, feedback = request.Feedback?.Trim(), status = "Deactivated" }),
-            OccurredAt = now, RecordedAt = now
+            OccurredAt = now,
+            RecordedAt = now
         });
         await db.SaveChangesAsync(ct);
         if (transaction is not null) await transaction.CommitAsync(ct);
@@ -89,8 +94,14 @@ public sealed class AccountSecurityService(AppDbContext db, IUnitOfWork unitOfWo
         await unitOfWork.AuthRepository.RevokeSessionsAsync(accountId, now, ct);
         db.AuditLogs.Add(new AuditLog
         {
-            ActorAccountId = accountId, ActorType = AuditActorType.User, Action = "ChangeOwnPassword",
-            EntityType = "Account", EntityId = accountId.ToString(), Source = "Profile", OccurredAt = now, RecordedAt = now
+            ActorAccountId = accountId,
+            ActorType = AuditActorType.User,
+            Action = "ChangeOwnPassword",
+            EntityType = "Account",
+            EntityId = accountId.ToString(),
+            Source = "Profile",
+            OccurredAt = now,
+            RecordedAt = now
         });
         await db.SaveChangesAsync(ct);
         if (transaction is not null) await transaction.CommitAsync(ct);
