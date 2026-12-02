@@ -2,6 +2,7 @@
 bin/
 obj/
 artifacts/
+.cache_local/
 TestResults/
 coverage/
 

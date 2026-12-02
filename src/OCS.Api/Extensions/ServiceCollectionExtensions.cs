@@ -143,6 +143,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ILoginRateLimiter, LoginRateLimiter>();
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<PasswordResetService>();
+        services.AddScoped<AccountSecurityService>();
         services.AddScoped<IPasswordHasher, PasswordHasher>();
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<IAuthService, AuthService>();

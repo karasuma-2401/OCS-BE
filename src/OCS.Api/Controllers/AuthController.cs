@@ -140,6 +140,25 @@ public class AuthController(
         return result.ToActionResult(this);
     }
 
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, [FromServices] AccountSecurityService service, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId)
+            ? (await service.ChangePasswordAsync(accountId, request, ct)).ToActionResult(this)
+            : Unauthorized();
+    }
+
+    [HttpPost("deactivate")]
+    [Authorize(Roles = "Customer")]
+    public async Task<IActionResult> Deactivate(AccountDeletionRequest request, [FromServices] AccountSecurityService service, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId)
+            ? (await service.DeactivateAsync(accountId, request, ct)).ToActionResult(this) : Unauthorized();
+    }
+
     [HttpPost("logout")]
     [Authorize]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
