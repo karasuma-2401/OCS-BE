@@ -192,6 +192,14 @@ public sealed class AuditSaveChangesInterceptor(IAuditContext auditContext) : Sa
             {
                 continue;
             }
+            // Marking a notification as read is high-frequency UI state, not an administrative audit event.
+            if (entry.Entity is Notification
+                && entry.State == EntityState.Modified
+                && changes.Count == 1
+                && changes.ContainsKey(nameof(Notification.IsRead)))
+            {
+                continue;
+            }
             var now = DateTimeOffset.UtcNow;
             logs.Add(new AuditLog
             {
@@ -200,6 +208,7 @@ public sealed class AuditSaveChangesInterceptor(IAuditContext auditContext) : Sa
                 Action = GetAction(entry),
                 EntityType = entry.Metadata.ClrType.Name,
                 EntityId = GetEntityId(entry),
+                EntityDisplayName = GetEntityDisplayName(entry),
                 Changes = JsonSerializer.Serialize(changes, JsonOptions),
                 Source = auditContext.Source,
                 IpAddress = auditContext.IpAddress,
@@ -286,6 +295,42 @@ public sealed class AuditSaveChangesInterceptor(IAuditContext auditContext) : Sa
         return values.Count == 1
             ? values.Values.Single()!.ToString()!
             : JsonSerializer.Serialize(values, JsonOptions);
+    }
+
+    private static string? GetEntityDisplayName(EntityEntry entry)
+    {
+        var raw = entry.Entity switch
+        {
+            ConsignmentContract c => c.ContractNumber,
+            Buyout b => b.BuyoutNumber,
+            Payout p => p.PayoutNumber,
+            SaleInvoice s => s.InvoiceNumber,
+            Product p => string.IsNullOrWhiteSpace(p.Barcode) ? p.Name : $"{p.Barcode} · {p.Name}",
+            FinancialTransaction ft => !string.IsNullOrWhiteSpace(ft.PaymentReference)
+                ? ft.PaymentReference
+                : !string.IsNullOrWhiteSpace(ft.BankTransactionReference)
+                    ? ft.BankTransactionReference
+                    : ft.Type.ToString(),
+            SystemParameter sp => sp.Key,
+            Role r => r.Name,
+            Permission p => p.Code,
+            Brand b => b.Name,
+            Category c => c.Name,
+            StorageLocation l => $"{l.Code} · {l.Name}",
+            Account a => !string.IsNullOrWhiteSpace(a.Username) ? a.Username : a.AccountType.ToString(),
+            BuyoutInspection bi => bi.Name,
+            IncidentReport ir => ir.Type.ToString(),
+            ExpiryProcessing ep => ep.Type.ToString(),
+            Notification n => n.Title,
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+        var trimmed = raw.Trim();
+        return trimmed.Length <= 200 ? trimmed : trimmed[..200];
     }
 
     private static string GetAction(EntityEntry entry) => (entry.Entity, entry.State) switch

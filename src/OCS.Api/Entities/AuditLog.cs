@@ -16,6 +16,8 @@ public sealed class AuditLog
 
     public required string EntityId { get; init; }
 
+    public string? EntityDisplayName { get; init; }
+
     public string Changes { get; init; } = "{}";
 
     public string? Reason { get; init; }

@@ -8,7 +8,10 @@ public sealed record AuditLogFilterRequest(
     string? ActorType = null,
     string? Search = null,
     int Page = 1,
-    int PageSize = 20);
+    int PageSize = 20,
+    string? Category = null,
+    string? CorrelationId = null,
+    bool IncludeNotifications = false);
 
 public sealed record AuditLogItemDto(
     Guid Id,
@@ -19,13 +22,27 @@ public sealed record AuditLogItemDto(
     string Action,
     string EntityType,
     string EntityId,
+    string? EntityDisplayName,
     string Changes,
     string? Reason,
     string Source,
-    DateTimeOffset OccurredAt);
+    string? IpAddress,
+    string? CorrelationId,
+    DateTimeOffset OccurredAt,
+    DateTimeOffset RecordedAt,
+    int RelatedCount);
+
+public sealed record AuditLogSummaryDto(
+    int TotalCount,
+    int FinanceCount,
+    int SecurityCount,
+    int OperationsCount,
+    int SystemActorCount,
+    int HiddenNotificationCount);
 
 public sealed record PagedAuditLogsDto(
     IReadOnlyList<AuditLogItemDto> Items,
     int Page,
     int PageSize,
-    int TotalCount);
+    int TotalCount,
+    AuditLogSummaryDto? Summary = null);

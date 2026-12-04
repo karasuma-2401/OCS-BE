@@ -16,4 +16,8 @@ public sealed class AuditLogsController(AuditLogQueryService auditLogs) : Contro
     [HttpGet]
     public async Task<IActionResult> Search([FromQuery] AuditLogFilterRequest filter, CancellationToken ct) =>
         (await auditLogs.SearchAsync(filter, ct)).ToActionResult(this);
+
+    [HttpGet("related")]
+    public async Task<IActionResult> Related([FromQuery] string? correlationId, CancellationToken ct) =>
+        (await auditLogs.GetRelatedAsync(correlationId, ct)).ToActionResult(this);
 }
