@@ -46,6 +46,9 @@ public sealed class AuditLogConfig : IEntityTypeConfiguration<AuditLog>
             .HasMaxLength(200)
             .IsRequired();
 
+        builder.Property(x => x.EntityDisplayName)
+            .HasMaxLength(200);
+
         builder.Property(x => x.Changes)
             .HasColumnType("jsonb")
             .IsRequired();
@@ -88,5 +91,19 @@ public sealed class AuditLogConfig : IEntityTypeConfiguration<AuditLog>
         });
 
         builder.HasIndex(x => x.RecordedAt);
+
+        builder.HasIndex(x => new
+        {
+            x.OccurredAt,
+            x.RecordedAt
+        }).IsDescending(true, true);
+
+        builder.HasIndex(x => x.CorrelationId);
+
+        builder.HasIndex(x => new
+        {
+            x.EntityType,
+            x.OccurredAt
+        });
     }
 }

@@ -111,7 +111,108 @@ public sealed class SystemConfigAndAuditLogTests
             var autoConfirmLog = Assert.Single(logs.Items);
             Assert.Equal(adminId, autoConfirmLog.ActorAccountId);
             Assert.Equal("Quản trị viên", autoConfirmLog.ActorName);
+            Assert.Equal("payout.auto_confirm_hours", autoConfirmLog.EntityDisplayName);
+            Assert.Equal("127.0.0.1", autoConfirmLog.IpAddress);
+            Assert.Equal("corr-test", autoConfirmLog.CorrelationId);
+            Assert.True(autoConfirmLog.RelatedCount >= 1);
             Assert.Contains("24", autoConfirmLog.Changes);
+        }
+    }
+
+    [Fact]
+    public async Task AuditLogsSuppressNotificationReadNoiseAndSupportSummaryAndRelatedCorrelationQueries()
+    {
+        var adminId = Guid.NewGuid();
+        var auditContext = new TestUserAuditContext(adminId);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(new AuditSaveChangesInterceptor(auditContext))
+            .Options);
+
+        await using (db)
+        {
+            var admin = new Account
+            {
+                Id = adminId,
+                AccountType = AccountType.Internal,
+                FullName = "OCS Admin",
+                Username = "admin_audit"
+            };
+            var notification = new Notification
+            {
+                RecipientAccountId = adminId,
+                Type = NotificationType.System,
+                Title = "Thông báo test",
+                Content = "Nội dung",
+                IsRead = false
+            };
+            db.Accounts.Add(admin);
+            db.Notifications.Add(notification);
+            await db.SaveChangesAsync();
+
+            var countBeforeMarkRead = await db.AuditLogs.CountAsync(x => x.EntityType == nameof(Notification));
+            Assert.Equal(1, countBeforeMarkRead); // Creation is logged
+
+            // Marking notification as read only (IsRead=true) must NOT add a noisy audit log
+            notification.IsRead = true;
+            await db.SaveChangesAsync();
+            var countAfterMarkRead = await db.AuditLogs.CountAsync(x => x.EntityType == nameof(Notification));
+            Assert.Equal(1, countAfterMarkRead);
+
+            // Seed two correlated finance logs and one legacy NotificationUpdated log
+            db.AuditLogs.AddRange(
+                new AuditLog
+                {
+                    ActorAccountId = adminId,
+                    ActorType = AuditActorType.User,
+                    Action = "FinancialTransactionCreated",
+                    EntityType = nameof(FinancialTransaction),
+                    EntityId = Guid.NewGuid().ToString(),
+                    EntityDisplayName = "FT-TEST-01",
+                    Source = "EarlyWithdrawals.InitiateVietQr",
+                    IpAddress = "10.0.0.5",
+                    CorrelationId = "corr-vietqr-1"
+                },
+                new AuditLog
+                {
+                    ActorAccountId = adminId,
+                    ActorType = AuditActorType.User,
+                    Action = "FinancialTransactionUpdated",
+                    EntityType = nameof(FinancialTransaction),
+                    EntityId = Guid.NewGuid().ToString(),
+                    EntityDisplayName = "FT-TEST-01",
+                    Source = "EarlyWithdrawals.InitiateVietQr",
+                    IpAddress = "10.0.0.5",
+                    CorrelationId = "corr-vietqr-1"
+                });
+            await db.SaveChangesAsync();
+
+            var auditService = new AuditLogQueryService(db);
+
+            // Default search hides Notification logs and computes summary counts
+            var defaultResult = (await auditService.SearchAsync(new AuditLogFilterRequest(), default)).Data!;
+            Assert.DoesNotContain(defaultResult.Items, x => x.EntityType == nameof(Notification));
+            Assert.NotNull(defaultResult.Summary);
+            Assert.Equal(1, defaultResult.Summary!.HiddenNotificationCount);
+            Assert.Equal(2, defaultResult.Summary.FinanceCount);
+
+            // Finance category filter returns only finance events with RelatedCount = 1
+            var financeOnly = (await auditService.SearchAsync(new AuditLogFilterRequest(Category: "finance"), default)).Data!;
+            Assert.Equal(2, financeOnly.TotalCount);
+            Assert.All(financeOnly.Items, item =>
+            {
+                Assert.Equal(1, item.RelatedCount);
+                Assert.Equal("FT-TEST-01", item.EntityDisplayName);
+                Assert.Equal("10.0.0.5", item.IpAddress);
+            });
+
+            // IncludeNotifications = true exposes historical notification logs
+            var withNotif = (await auditService.SearchAsync(new AuditLogFilterRequest(IncludeNotifications: true), default)).Data!;
+            Assert.Contains(withNotif.Items, x => x.EntityType == nameof(Notification));
+
+            // Related endpoint returns all events sharing the same CorrelationId
+            var related = (await auditService.GetRelatedAsync("corr-vietqr-1", default)).Data!;
+            Assert.Equal(2, related.Count);
         }
     }
 
