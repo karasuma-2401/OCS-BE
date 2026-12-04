@@ -36,7 +36,7 @@ public static class WordTemplateData
             ["contract.header"] = template.HeaderText,
             ["contract.footer"] = template.FooterText,
             ["contract.preview_notice"] = preview ? "BẢN XEM TRƯỚC - CHƯA LƯU HỢP ĐỒNG" : "",
-            ["contract.terms"] = terms,
+            ["contract.terms"] = ContractRichTextTerms.ToPlainText(terms),
             ["employee.name"] = employeeName,
             ["employee.title"] = employeeTitle,
             ["employee.phone"] = employeePhone,

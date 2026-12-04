@@ -13,6 +13,19 @@ namespace OCS.Api.IntegrationTests;
 public sealed class ContractServiceTests
 {
     [Fact]
+    public void RichTemplateTermsAreRecognizedAndReadWithoutMarkup()
+    {
+        const string rich = "OCS_RICH_TEXT_V1:<p>1. <strong>BÊN A</strong> bảo quản.</p><ul><li>Điều kiện tốt</li></ul>";
+        Assert.True(ContractRichTextTerms.IsRich(rich));
+        Assert.NotNull(ContractRichTextTerms.Parse(rich));
+        Assert.Equal("1. BÊN A bảo quản.\n- Điều kiện tốt", ContractRichTextTerms.ToPlainText(rich).Replace("\r\n", "\n"));
+        var effective = ContractTermsFormatter.BuildEffectiveTerms(rich, 10, isCustomApprovedTerms: false);
+        Assert.True(effective.IsSuccess, effective.Error?.Message);
+        Assert.StartsWith(ContractRichTextTerms.Prefix, effective.Data);
+        Assert.Contains("<strong>BÊN A</strong>", effective.Data);
+    }
+
+    [Fact]
     public void ProductTableSupportsLongRowsAcrossPagesAndCustomTemplateAppendix()
     {
         var contract = new ConsignmentContract { ContractNumber = "HD-BANG-001", SignedAt = DateTimeOffset.UtcNow, EndsAt = DateTimeOffset.UtcNow.AddMonths(1) };

@@ -39,14 +39,15 @@ public sealed class ContractTemplateService(AppDbContext db) : IContractTemplate
         var error = Validate(request);
         if (error is not null) return Result.Failure<byte[]>(error);
         var template = new ContractTemplate(); Apply(template, request);
+        var signedAt = DateTimeOffset.UtcNow;
         var contract = new ConsignmentContract
         {
             ContractNumber = "HD-MAU-001",
             CustomerNameSnapshot = "Khách hàng mẫu",
             CustomerPhoneSnapshot = "0900000000",
-            SignedAt = DateTimeOffset.UtcNow,
-            EndsAt = DateTimeOffset.UtcNow.AddMonths(3),
-            ExpiryHandling = ExpiryHandling.Return
+            SignedAt = signedAt,
+            EndsAt = signedAt.AddDays(request.DefaultTermDays ?? 60),
+            ExpiryHandling = Enum.Parse<ExpiryHandling>(request.DefaultExpiryHandling ?? "Return", true)
         };
         var brand = new Brand { Name = "Thương hiệu mẫu", DefaultCommissionRate = 20 };
         var product = new Product { Name = "Sản phẩm mẫu", Barcode = "MÃ SẢN PHẨM", Size = "M", ConditionPercentage = 90 };
@@ -59,7 +60,10 @@ public sealed class ContractTemplateService(AppDbContext db) : IContractTemplate
     {
         if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200 || request.OrganizationName is null || request.OrganizationName.Length > 200 ||
         request.HeaderText is null || request.HeaderText.Length > 1000 || request.FooterText is null || request.FooterText.Length > 1000 ||
-        request.DefaultTerms is null || request.DefaultTerms.Length > ContractTermsFormatter.MaxTemplateDefaultTermsLength)
+        request.DefaultTerms is null || request.DefaultTerms.Length > ContractTermsFormatter.MaxTemplateDefaultTermsLength ||
+        request.DefaultTermDays is < 1 or > 60 ||
+        !Enum.TryParse<ExpiryHandling>(request.DefaultExpiryHandling ?? "Return", true, out var expiryHandling) ||
+        !Enum.IsDefined(expiryHandling))
             return ApplicationError.Validation("CONTRACT_TEMPLATE.INVALID", $"Vui lòng kiểm tra tiêu đề và độ dài nội dung mẫu (điều khoản mặc định tối đa {ContractTermsFormatter.MaxTemplateDefaultTermsLength} ký tự).");
         return null;
     }
