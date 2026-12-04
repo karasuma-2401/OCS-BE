@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using OCS.Api.Entities;
 using OCS.Api.Models.Contracts;
 using PdfSharp.Drawing;
@@ -129,6 +131,66 @@ public static class ContractPdfRenderer
                 }
             }
         }
+        void Terms(string? input)
+        {
+            if (!ContractRichTextTerms.IsRich(input)) { Line(input); return; }
+            var root = ContractRichTextTerms.Parse(input);
+            if (root is null) { Line(ContractRichTextTerms.ToPlainText(input)); return; }
+            var italic = new XFont("Noto Sans", 11, XFontStyleEx.Italic);
+            var x = 85d;
+            void NextLine()
+            {
+                y += 16;
+                if (y > 770) NewPage();
+                x = 85;
+            }
+            void Write(string value, bool strong = false, bool emphasis = false, bool underline = false)
+            {
+                var font = strong ? bold : emphasis ? italic : regular;
+                foreach (Match match in Regex.Matches(value, @"\S+|\s+"))
+                {
+                    var token = match.Value;
+                    if (string.IsNullOrWhiteSpace(token))
+                    {
+                        if (token.Contains('\n')) NextLine();
+                        else x += graphics!.MeasureString(token, font).Width;
+                        continue;
+                    }
+                    var tokenWidth = graphics!.MeasureString(token, font).Width;
+                    if (x > 85 && x + tokenWidth > 85 + width) NextLine();
+                    graphics!.DrawString(token, font, XBrushes.Black, new XPoint(x, y));
+                    if (underline) graphics.DrawLine(XPens.Black, x, y + 2, x + tokenWidth, y + 2);
+                    x += tokenWidth;
+                }
+            }
+            void Inline(XNode node, bool strong = false, bool emphasis = false, bool underline = false)
+            {
+                if (node is XText text) { Write(text.Value, strong, emphasis, underline); return; }
+                if (node is not XElement element) return;
+                var tag = element.Name.LocalName;
+                if (tag == "br") { NextLine(); return; }
+                foreach (var child in element.Nodes()) Inline(child, strong || tag == "strong", emphasis || tag == "em", underline || tag == "u");
+            }
+            foreach (var node in root.Nodes())
+            {
+                if (node is XElement block && block.Name.LocalName is "ul" or "ol")
+                {
+                    var number = 1;
+                    foreach (var item in block.Elements("li"))
+                    {
+                        Write(block.Name.LocalName == "ol" ? $"{number++}. " : "• ");
+                        foreach (var child in item.Nodes()) Inline(child);
+                        NextLine();
+                    }
+                }
+                else if (node is XElement paragraph && paragraph.Name.LocalName == "p")
+                {
+                    foreach (var child in paragraph.Nodes()) Inline(child);
+                    NextLine();
+                }
+                else { Inline(node); NextLine(); }
+            }
+        }
         void ProductsTable()
         {
             // Rows may span pages; repeat the table heading without dropping long descriptions.
@@ -236,7 +298,7 @@ public static class ContractPdfRenderer
         if (products.Count == 0) Line("Chưa có sản phẩm.");
         else ProductsTable();
         Line("ĐIỀU KHOẢN ĐƯỢC NHẬP", bold);
-        Line(string.IsNullOrWhiteSpace(terms) ? "Chưa có nội dung điều khoản được cung cấp." : terms);
+        Terms(string.IsNullOrWhiteSpace(terms) ? "Chưa có nội dung điều khoản được cung cấp." : terms);
         Line("CHỮ KÝ KHÁCH HÀNG", bold);
         if (signature is null) Line("Chưa có ảnh chữ ký.");
         else
@@ -277,7 +339,7 @@ public static class ContractPdfRenderer
             ["bankCode"] = Value(contract.BankCodeSnapshot),
             ["bankAccountNumber"] = Value(contract.BankAccountNumberSnapshot),
             ["bankAccountHolder"] = Value(contract.BankAccountHolderSnapshot),
-            ["terms"] = Value(terms),
+            ["terms"] = Value(ContractRichTextTerms.ToPlainText(terms)),
             ["products"] = products.Count == 0 ? "Chưa có sản phẩm." : string.Join("\n", products.Select((item, index) =>
                 $"{index + 1}. {item.Product.Name} | Mã: {item.Product.Barcode} | {item.Brand} | {item.Category} | Size: {item.Product.Size} | Độ mới: {item.Product.ConditionPercentage}% | Giá: {item.Product.ListedPrice.ToString("N2", CultureInfo.GetCultureInfo("vi-VN"))} đ | Hoa hồng: {item.Product.AgreedCommissionRate:0.##}% | {Value(item.Product.Description)}"))
         };

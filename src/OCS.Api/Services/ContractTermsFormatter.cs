@@ -45,6 +45,18 @@ public static partial class ContractTermsFormatter
             trimmedBase = trimmedBase.Replace(FeeRatePlaceholder, expectedRateText, StringComparison.Ordinal);
         }
 
+        if (ContractRichTextTerms.IsRich(trimmedBase))
+        {
+            var plain = ContractRichTextTerms.ToPlainText(trimmedBase);
+            var checkedTerms = BuildEffectiveTerms(plain, earlyWithdrawalFeeRate, isCustomApprovedTerms: true);
+            if (!checkedTerms.IsSuccess) return checkedTerms;
+            var hasFeeClause = checkedTerms.Data == plain.Trim();
+            var richTerms = hasFeeClause
+                ? trimmedBase!
+                : trimmedBase! + "<p>" + FormatWithdrawalFeeClause(earlyWithdrawalFeeRate) + "</p>";
+            return ValidateMaxLength(richTerms, appended: !hasFeeClause);
+        }
+
         if (isCustomApprovedTerms && trimmedBase is not null)
         {
             var hasMatchingFeeClause = false;
