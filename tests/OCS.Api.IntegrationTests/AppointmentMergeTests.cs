@@ -63,8 +63,9 @@ public sealed class AppointmentMergeTests
 
     private sealed class FailingNotificationService : INotificationService
     {
+        public Task<FcmDispatchResult?> DispatchSavedAsync(Notification notification, IReadOnlyDictionary<string, string>? extraData = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Result<NotificationDto>> CreateAsync(CreateNotificationDto dto, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Simulated notification failure.");
-        public Task<IReadOnlyList<NotificationDto>> GetForUserAsync(Guid accountId, int limit = 50, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<NotificationDto>> GetForUserAsync(Guid accountId, int limit = 50, bool unreadOnly = false, string? category = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Result<bool>> MarkAsReadAsync(Guid notificationId, Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Result<bool>> MarkAllAsReadAsync(Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();

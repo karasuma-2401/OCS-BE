@@ -60,7 +60,7 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
             .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).AsSplitQuery().ToListAsync(ct);
         var payoutMap = await LoadPayoutMapAsync(items.Select(x => x.Id).ToArray(), ct);
         return Result.Success(new PagedResponse<IncidentResponse>(
-            items.Select(item => Map(item, payoutInfo: payoutMap.GetValueOrDefault(item.Id))).ToArray(),
+            items.Select(item => Map(item, payoutInfo: payoutMap.TryGetValue(item.Id, out var payout) ? payout : null)).ToArray(),
             query.Page, query.PageSize, count));
     }
 
@@ -74,7 +74,7 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
                 x.ActorAccountId == null ? null : x.ActorAccountId.ToString(), x.ActorType.ToString(), x.Reason, x.Changes, x.OccurredAt))
             .ToArrayAsync(ct);
         var payoutMap = await LoadPayoutMapAsync([report.Id], ct);
-        return Result.Success(Map(report, history: history, payoutInfo: payoutMap.GetValueOrDefault(report.Id)));
+        return Result.Success(Map(report, history: history, payoutInfo: payoutMap.TryGetValue(report.Id, out var payout) ? payout : null));
     }
 
     public async Task<Result<IncidentResponse>> CreateAsync(Guid actor, CreateIncidentRequest request, CancellationToken ct)
@@ -153,6 +153,8 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
     {
         if (request.CompensationAmount <= 0 || request.Note?.Length > 1000)
             return Invalid<IncidentResponse>("INCIDENT.COMPENSATION", "Số tiền bồi thường hoặc ghi chú không hợp lệ.");
+        if (decimal.Round(request.CompensationAmount, 2) != request.CompensationAmount)
+            return Invalid<IncidentResponse>("INCIDENT.COMPENSATION", "Số tiền bồi thường chỉ được có tối đa hai chữ số thập phân.");
         await using var tx = db.Database.IsRelational()
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         var report = await Details().SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -187,7 +189,7 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
         if (report.Product.ConsignmentContract is { Status: not ConsignmentContractStatus.Cancelled } contract &&
             !await db.PayoutDetails.AnyAsync(x => x.IncidentReportId == report.Id && !x.IsReleased, ct))
         {
-            var compensationAmount = decimal.Round(request.CompensationAmount, 2, MidpointRounding.AwayFromZero);
+            var compensationAmount = request.CompensationAmount;
             var bankCode = FirstNonEmpty(contract.BankCodeSnapshot, contract.Customer?.BankCode);
             var bankAccountNumber = FirstNonEmpty(contract.BankAccountNumberSnapshot, contract.Customer?.BankAccountNumber);
             var bankAccountHolder = FirstNonEmpty(contract.BankAccountHolderSnapshot, contract.Customer?.BankAccountHolderName);

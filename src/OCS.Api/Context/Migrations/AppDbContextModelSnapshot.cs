@@ -1567,6 +1567,9 @@ namespace OCS.Api.Context.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Category")
+                        .HasColumnType("text");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasMaxLength(4000)
@@ -1577,6 +1580,9 @@ namespace OCS.Api.Context.Migrations
 
                     b.Property<bool>("IsRead")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("Link")
+                        .HasColumnType("text");
 
                     b.Property<Guid>("RecipientAccountId")
                         .HasColumnType("uuid");
