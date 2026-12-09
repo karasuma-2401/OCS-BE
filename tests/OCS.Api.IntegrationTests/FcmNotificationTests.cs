@@ -86,8 +86,11 @@ public sealed class FcmNotificationTests
         var service = Notifications(db);
         var created = await service.CreateAsync(new CreateNotificationDto
         {
-            RecipientAccountId = recipient, Title = "Cập nhật", Content = "Xem chi tiết",
-            Category = "Consignment", Link = "/appointments"
+            RecipientAccountId = recipient,
+            Title = "Cập nhật",
+            Content = "Xem chi tiết",
+            Category = "Consignment",
+            Link = "/appointments"
         });
         var now = DateTimeOffset.UtcNow;
         db.Notifications.AddRange(
