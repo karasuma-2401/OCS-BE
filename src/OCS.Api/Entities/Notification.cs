@@ -15,6 +15,10 @@ public sealed class Notification : BaseEntity
 
     public string Content { get; set; } = string.Empty;
 
+    public string? Category { get; set; }
+
+    public string? Link { get; set; }
+
     public DateTimeOffset SentAt { get; set; } = DateTimeOffset.UtcNow;
 
     public bool IsRead { get; set; }

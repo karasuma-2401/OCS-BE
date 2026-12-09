@@ -195,6 +195,24 @@ public sealed class SettlementWorkflowTests
             var report2 = (await incidentService.CreateAsync(actor,
                 new OCS.Api.Models.Incidents.CreateIncidentRequest(second.Id, IncidentType.Damaged, "Mất nút", ["/api/storage/inspections/2.jpg"]), default)).Data!;
 
+            Assert.Null((await incidentService.DetailAsync(report1.Id, default)).Data!.PayoutId);
+            var pending = (await incidentService.ListAsync(new(Status: "Pending"), default)).Data!;
+            Assert.All(pending.Items, report => Assert.Null(report.PayoutId));
+            var recheck = await incidentService.RequestRecheckAsync(report1.Id, actor, new("Bổ sung ảnh"), default);
+            Assert.Equal("NeedsRecheck", recheck.Data!.Status);
+            Assert.False((await incidentService.ApproveAsync(report1.Id, actor, new(650000m, null), default)).IsSuccess);
+            var extraPhotos = Enumerable.Range(1, 10).Select(i => $"/api/storage/inspections/new{i}.png").ToArray();
+            var tooMany = await incidentService.ResubmitAsync(report1.Id, actor, new("Ảnh bổ sung", extraPhotos), default);
+            Assert.Equal("INCIDENT.EVIDENCE_LIMIT", tooMany.Error!.Code);
+            var resubmitted = await incidentService.ResubmitAsync(report1.Id, actor, new("Ảnh bổ sung", extraPhotos[..9]), default);
+            Assert.Equal("Pending", resubmitted.Data!.Status);
+            Assert.Equal(10, resubmitted.Data.EvidenceUrls.Count);
+            Assert.Equal(ProductStatus.IncidentPending, first.Status);
+            Assert.False((await incidentService.ApproveAsync(report1.Id, actor, new(650001m, null), default)).IsSuccess);
+            Assert.False((await incidentService.ApproveAsync(report1.Id, actor, new(640000m, " "), default)).IsSuccess);
+            Assert.False((await incidentService.ApproveAsync(report1.Id, actor, new(0.001m, "Điều chỉnh"), default)).IsSuccess);
+            Assert.False(await db.Payouts.AnyAsync());
+
             var approved1 = (await incidentService.ApproveAsync(report1.Id, actor,
                 new OCS.Api.Models.Incidents.ApproveIncidentRequest(650000m, null), default)).Data!;
             Assert.NotNull(approved1.PayoutId);
@@ -670,6 +688,7 @@ public sealed class SettlementWorkflowTests
             var contract = new ConsignmentContract
             {
                 ContractNumber = $"KG-TR-{expectedHours}",
+                CustomerId = Guid.NewGuid(),
                 SignedAt = now.AddDays(-10),
                 EndsAt = now.AddDays(-1),
                 Status = ConsignmentContractStatus.Active
@@ -710,6 +729,15 @@ public sealed class SettlementWorkflowTests
             Assert.Equal(PayoutStatus.Transferred.ToString(), result.Data!.Status);
             Assert.Equal(now, result.Data.TransferredAt);
             Assert.Equal(now.AddHours(expectedHours), result.Data.AutoConfirmAt);
+            var notice = Assert.Single(await db.Notifications.ToListAsync());
+            Assert.Equal(contract.CustomerId, notice.RecipientAccountId);
+            Assert.Equal("Payment", notice.Category);
+            Assert.Equal($"/my-payouts?id={payout.Id}", notice.Link);
+            Assert.False(notice.IsRead);
+            var duplicate = await service.RecordTransferAsync(payout.Id, Guid.NewGuid(),
+                new RecordPayoutTransferRequest("/api/storage/inspections/proof.jpg", "FT-123456"), default);
+            Assert.False(duplicate.IsSuccess);
+            Assert.Equal(1, await db.Notifications.CountAsync());
         }
     }
 }

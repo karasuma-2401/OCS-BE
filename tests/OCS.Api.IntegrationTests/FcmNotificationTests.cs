@@ -79,6 +79,34 @@ public sealed class FcmNotificationTests
     }
 
     [Fact]
+    public async Task FilteredInboxReturnsOlderMatchesAndRetainsTheOriginalDestination()
+    {
+        await using var db = new AppDbContext(DatabaseOptions());
+        var recipient = Guid.NewGuid();
+        var service = Notifications(db);
+        var created = await service.CreateAsync(new CreateNotificationDto
+        {
+            RecipientAccountId = recipient, Title = "Cập nhật", Content = "Xem chi tiết",
+            Category = "Consignment", Link = "/appointments"
+        });
+        var now = DateTimeOffset.UtcNow;
+        db.Notifications.AddRange(
+            new Notification { RecipientAccountId = recipient, Title = "Tin mới", IsRead = true, SentAt = now.AddMinutes(1) },
+            new Notification { RecipientAccountId = recipient, Title = "Thanh toán", SentAt = now.AddMinutes(-1) },
+            new Notification { RecipientAccountId = Guid.NewGuid(), Title = "Thanh toán", SentAt = now.AddMinutes(2) });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var unread = Assert.Single(await service.GetForUserAsync(recipient, 1, unreadOnly: true));
+        Assert.Equal(created.Data!.Id, unread.Id);
+        Assert.Equal("Consignment", unread.Category);
+        Assert.Equal("/appointments", unread.Link);
+        var payment = Assert.Single(await service.GetForUserAsync(recipient, 1, category: " payment "));
+        Assert.Equal("/my-payouts", payment.Link);
+        Assert.Equal(2, await service.GetUnreadCountAsync(recipient));
+    }
+
+    [Fact]
     public async Task MarkAllReadsOlderUnreadNotificationsAndPreservesOtherAccounts()
     {
         await using var db = new AppDbContext(DatabaseOptions());

@@ -5,11 +5,13 @@ using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Settlements;
 
 namespace OCS.Api.Services;
 
-public sealed class SettlementService(AppDbContext db, TimeProvider clock, PrivateProductImageStore imageStore)
+public sealed class SettlementService(AppDbContext db, TimeProvider clock, PrivateProductImageStore imageStore,
+    INotificationService? notifications = null)
 {
     private const int DefaultAutoConfirmHours = SystemParameterKeys.DefaultAutoConfirmHours;
 
@@ -536,9 +538,28 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
             OccurredAt = now,
             PerformedByEmployeeId = actor
         });
+        Notification? receiptNotice = null;
+        if (payout.ConsignmentContract.CustomerId is Guid customerId)
+        {
+            receiptNotice = new Notification
+            {
+                RecipientAccountId = customerId,
+                SenderAccountId = actor,
+                Type = NotificationType.System,
+                Category = "Payment",
+                Title = "Cửa hàng đã chuyển khoản quyết toán",
+                Content = $"Mở lệnh chi {payout.PayoutNumber} để xem biên lai và xác nhận đã nhận tiền.",
+                Link = $"/my-payouts?id={payout.Id}",
+                SentAt = now,
+                CreatedAt = now
+            };
+            db.Notifications.Add(receiptNotice);
+        }
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi ghi nhận chuyển khoản."); }
         if (tx is not null) await tx.CommitAsync(ct);
+        if (receiptNotice is not null && notifications is not null)
+            await notifications.DispatchSavedAsync(receiptNotice, cancellationToken: ct);
         return Result.Success(Map(payout));
     }
 

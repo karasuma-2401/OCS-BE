@@ -24,23 +24,12 @@ public sealed class NotificationsController(
     {
         var userId = GetCurrentUserId();
         var clampedLimit = Math.Clamp(limit, 1, 200);
-        var items = await notificationService.GetForUserAsync(userId, clampedLimit, cancellationToken);
+        var items = await notificationService.GetForUserAsync(userId, clampedLimit, unreadOnly == true, category, cancellationToken);
         var unreadCount = await notificationService.GetUnreadCountAsync(userId, cancellationToken);
-
-        IEnumerable<NotificationDto> filtered = items;
-        if (unreadOnly == true)
-        {
-            filtered = filtered.Where(n => !n.IsRead);
-        }
-
-        if (!string.IsNullOrWhiteSpace(category) && !string.Equals(category, "all", StringComparison.OrdinalIgnoreCase))
-        {
-            filtered = filtered.Where(n => string.Equals(n.Category, category.Trim(), StringComparison.OrdinalIgnoreCase));
-        }
 
         return Ok(new
         {
-            data = filtered.ToList(),
+            data = items,
             unreadCount
         });
     }

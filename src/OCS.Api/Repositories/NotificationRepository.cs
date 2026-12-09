@@ -7,17 +7,18 @@ namespace OCS.Api.Repositories;
 
 public sealed class NotificationRepository(AppDbContext dbContext) : INotificationRepository
 {
-    public async Task<IReadOnlyList<Notification>> GetByRecipientAccountIdAsync(
-        Guid accountId,
-        int limit = 50,
-        CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<Notification> ListForRecipient(Guid accountId, bool unreadOnly, string? category, int limit)
     {
-        return await dbContext.Notifications
-            .Where(n => n.RecipientAccountId == accountId)
+        IQueryable<Notification> rows = dbContext.Notifications.AsNoTracking()
+            .Where(n => n.RecipientAccountId == accountId && (!unreadOnly || !n.IsRead))
             .OrderByDescending(n => n.SentAt)
-            .Take(limit)
-            .AsNoTracking()
-            .ToListAsync(cancellationToken);
+            .ThenByDescending(n => n.Id);
+        if (category is null) return rows.Take(limit).AsAsyncEnumerable();
+        // Older rows have no stored category. The service classifies those before taking the page.
+        var normalized = category.ToUpperInvariant();
+#pragma warning disable CA1304, CA1311 // Both EF providers translate ToUpper() to the database UPPER function.
+        return rows.Where(n => n.Category == null || n.Category.ToUpper() == normalized).AsAsyncEnumerable();
+#pragma warning restore CA1304, CA1311
     }
 
     public Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default) =>

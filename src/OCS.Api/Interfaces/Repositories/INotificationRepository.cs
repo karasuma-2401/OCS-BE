@@ -4,7 +4,7 @@ namespace OCS.Api.Interfaces.Repositories;
 
 public interface INotificationRepository
 {
-    Task<IReadOnlyList<Notification>> GetByRecipientAccountIdAsync(Guid accountId, int limit = 50, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<Notification> ListForRecipient(Guid accountId, bool unreadOnly, string? category, int limit);
 
     Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default);
 

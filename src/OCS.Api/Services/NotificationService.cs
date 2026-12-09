@@ -29,11 +29,20 @@ public sealed class NotificationService(
             CreatedAt = DateTimeOffset.UtcNow
         };
 
+        var (resolvedCategory, resolvedLink) = ResolveCategoryAndLink(notification, dto.Category, dto.Link);
+        notification.Category = resolvedCategory;
+        notification.Link = resolvedLink;
         unitOfWork.NotificationRepository.Add(notification);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var (resolvedCategory, resolvedLink) = ResolveCategoryAndLink(notification, dto.Category, dto.Link);
+        var dtoResult = MapToDto(notification, resolvedCategory, resolvedLink);
+        dtoResult.PushResult = await DispatchSavedAsync(notification, dto.ExtraData, cancellationToken);
+        return Result.Success(dtoResult);
+    }
 
+    public async Task<FcmDispatchResult?> DispatchSavedAsync(Notification notification,
+        IReadOnlyDictionary<string, string>? extraData = null, CancellationToken cancellationToken = default)
+    {
         FcmDispatchResult? pushResult = null;
         if (fcmService is not null)
         {
@@ -42,21 +51,21 @@ public sealed class NotificationService(
                 var pushData = new Dictionary<string, string>
                 {
                     ["notificationId"] = notification.Id.ToString(),
-                    ["type"] = dto.Type.ToString(),
-                    ["category"] = resolvedCategory,
-                    ["title"] = dto.Title,
-                    ["body"] = dto.Content,
+                    ["type"] = notification.Type.ToString(),
+                    ["category"] = notification.Category ?? "System",
+                    ["title"] = notification.Title,
+                    ["body"] = notification.Content,
                 };
 
-                if (!string.IsNullOrWhiteSpace(dto.Link))
+                if (notification.Link is { } resolvedLink)
                 {
-                    pushData["link"] = dto.Link;
-                    pushData["url"] = dto.Link;
+                    pushData["link"] = resolvedLink;
+                    pushData["url"] = resolvedLink;
                 }
 
-                if (dto.ExtraData is not null)
+                if (extraData is not null)
                 {
-                    foreach (var (k, v) in dto.ExtraData)
+                    foreach (var (k, v) in extraData)
                     {
                         if (!string.IsNullOrWhiteSpace(k) && v is not null)
                         {
@@ -67,13 +76,13 @@ public sealed class NotificationService(
 
                 // Custom data must not change the notification identity or recipient.
                 pushData["notificationId"] = notification.Id.ToString();
-                pushData["type"] = dto.Type.ToString();
-                pushData["recipientAccountId"] = dto.RecipientAccountId.ToString();
+                pushData["type"] = notification.Type.ToString();
+                pushData["recipientAccountId"] = notification.RecipientAccountId.ToString();
 
                 pushResult = await fcmService.SendPushToUserAsync(
-                    dto.RecipientAccountId,
-                    dto.Title,
-                    dto.Content,
+                    notification.RecipientAccountId,
+                    notification.Title,
+                    notification.Content,
                     pushData,
                     cancellationToken);
 
@@ -85,7 +94,7 @@ public sealed class NotificationService(
                         {
                             logger.LogInformation(
                                 "FCM push not dispatched for account {AccountId}: Firebase credentials not configured on server.",
-                                dto.RecipientAccountId);
+                                notification.RecipientAccountId);
                         }
                     }
                     else if (pushResult.TargetedDeviceCount == 0)
@@ -94,7 +103,7 @@ public sealed class NotificationService(
                         {
                             logger.LogInformation(
                                 "FCM push skipped for account {AccountId}: No registered device tokens found. Saved to DB notifications.",
-                                dto.RecipientAccountId);
+                                notification.RecipientAccountId);
                         }
                     }
                     else if (pushResult.FailureCount > 0)
@@ -103,7 +112,7 @@ public sealed class NotificationService(
                         {
                             logger.LogWarning(
                                 "FCM push dispatched for account {AccountId} with partial/total failures: {SuccessCount}/{TotalCount} succeeded, {FailureCount} failed.",
-                                dto.RecipientAccountId,
+                                notification.RecipientAccountId,
                                 pushResult.SuccessCount,
                                 pushResult.TargetedDeviceCount,
                                 pushResult.FailureCount);
@@ -114,29 +123,34 @@ public sealed class NotificationService(
                         logger.LogInformation(
                             "FCM push dispatched successfully to {SuccessCount} device(s) for account {AccountId}.",
                             pushResult.SuccessCount,
-                            dto.RecipientAccountId);
+                            notification.RecipientAccountId);
                     }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                logger?.LogError(ex, "Exception occurred while dispatching FCM push notification to account {AccountId}", dto.RecipientAccountId);
+                logger?.LogError(ex, "Exception occurred while dispatching FCM push notification to account {AccountId}", notification.RecipientAccountId);
                 pushResult = new FcmDispatchResult(0, 0, 1, fcmService.IsConfigured);
             }
         }
 
-        var dtoResult = MapToDto(notification, resolvedCategory, resolvedLink);
-        dtoResult.PushResult = pushResult;
-        return Result.Success(dtoResult);
+        return pushResult;
     }
 
     public async Task<IReadOnlyList<NotificationDto>> GetForUserAsync(
         Guid accountId,
         int limit = 50,
+        bool unreadOnly = false,
+        string? category = null,
         CancellationToken cancellationToken = default)
     {
-        var list = await unitOfWork.NotificationRepository.GetByRecipientAccountIdAsync(accountId, limit, cancellationToken);
-        return list.Select(n => MapToDto(n)).ToList();
+        category = category?.Trim();
+        var filterCategory = !string.IsNullOrEmpty(category) && !string.Equals(category, "all", StringComparison.OrdinalIgnoreCase);
+        var rows = unitOfWork.NotificationRepository.ListForRecipient(accountId, unreadOnly, filterCategory ? category : null, limit);
+        var items = rows.Select(n => MapToDto(n, n.Category, n.Link));
+        if (filterCategory)
+            items = items.Where(n => string.Equals(n.Category, category, StringComparison.OrdinalIgnoreCase));
+        return await items.Take(limit).ToListAsync(cancellationToken);
     }
 
     public Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default) =>
@@ -255,7 +269,7 @@ public sealed class NotificationService(
                 "Appointment" => isStaffTargeted ? "/shop/consignment" : "/appointments",
                 "Consignment" => isStaffTargeted ? "/shop/consignment" : "/my-consignments",
                 "Buyout" => isStaffTargeted ? "/shop/buyouts" : "/my-consignments",
-                "Payment" => isStaffTargeted ? "/shop/settlement" : "/my-consignments",
+                "Payment" => isStaffTargeted ? "/shop/settlement" : "/my-payouts",
                 "Promotion" => "/catalog",
                 _ => null
             };
