@@ -1,6 +1,8 @@
 using System.Data;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
@@ -373,8 +375,8 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
             }).ToList()
         };
         db.Payouts.Add(payout);
-        await db.SaveChangesAsync(ct);
-        if (tx is not null) await tx.CommitAsync(ct);
+        if (!await PersistAsync(tx, ct))
+            return Conflict<PayoutDto>("Dữ liệu quyết toán đã thay đổi. Vui lòng tải lại trước khi tạo lệnh chi.");
         var result = await PayoutDetailAsync(payout.Id, ct);
         return result;
     }
@@ -504,6 +506,8 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
         var key = imageStore.GetKey(proof);
         if (key is null || await imageStore.ReadAsync(key, ct) is null)
             return Invalid<PayoutDto>("SETTLEMENT.PROOF", "Ảnh chứng từ không tồn tại trên R2 hoặc không hợp lệ.");
+        // Compare storage identity, regardless of URL prefix casing or percent-encoding aliases.
+        proof = "/api/storage/" + string.Join('/', key.Split('/').Select(Uri.EscapeDataString));
         await using var tx = db.Database.IsRelational()
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         var payout = await Payouts().SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -513,6 +517,14 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
             string.IsNullOrWhiteSpace(payout.BankAccountHolder))
             return Conflict<PayoutDto>("Lệnh chi thiếu thông tin tài khoản nhận; cần quy trình điều chỉnh trước khi giải ngân.");
         if (await db.Payouts.AnyAsync(x => x.Id != id && x.ProofUrl == proof, ct))
+            return Conflict<PayoutDto>("Chứng từ này đã gắn với lệnh chi khác.");
+        // Older rows can contain noncanonical prefixes/escaping. Check only these candidates
+        // by storage key, without rewriting historical payout or financial records.
+        var legacyProofs = await db.Payouts.AsNoTracking()
+            .Where(x => x.Id != id && x.ProofUrl != null &&
+                (x.ProofUrl.Contains("%") || !x.ProofUrl.StartsWith("/api/storage/inspections/")))
+            .Select(x => x.ProofUrl!).ToArrayAsync(ct);
+        if (legacyProofs.Any(existing => imageStore.GetKey(existing) == key))
             return Conflict<PayoutDto>("Chứng từ này đã gắn với lệnh chi khác.");
         var now = clock.GetUtcNow();
         var autoConfirmWindow = await GetAutoConfirmWindowAsync(ct);
@@ -555,9 +567,8 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
             };
             db.Notifications.Add(receiptNotice);
         }
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi ghi nhận chuyển khoản."); }
-        if (tx is not null) await tx.CommitAsync(ct);
+        if (!await PersistAsync(tx, ct))
+            return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi ghi nhận chuyển khoản.");
         if (receiptNotice is not null && notifications is not null)
             await notifications.DispatchSavedAsync(receiptNotice, cancellationToken: ct);
         return Result.Success(Map(payout));
@@ -585,6 +596,11 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
 
     public async Task<Result<PayoutDto>> ConfirmReceivedAsync(Guid id, Guid customerId, CustomerPayoutConfirmation? request, CancellationToken ct)
     {
+        if (request?.ConfirmationNote?.Trim().Length > 1000)
+            return Invalid<PayoutDto>("SETTLEMENT.CONFIRMATION", "Ghi chú xác nhận không được vượt quá 1000 ký tự.");
+        // A dispute may be saved without changing Status. Protect the entire read/complete operation.
+        await using var tx = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         var payout = await Payouts().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (payout is null) return Missing<PayoutDto>();
         if (payout.ConsignmentContract.CustomerId != customerId)
@@ -617,7 +633,8 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
         });
 
         await CompleteLinkedIncidentsAndContractsAsync([payout], ct);
-        await db.SaveChangesAsync(ct);
+        if (!await PersistAsync(tx, ct))
+            return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi xác nhận nhận tiền.");
         return Result.Success(Map(payout));
     }
 
@@ -725,17 +742,7 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
         foreach (var payout in payouts) Complete(payout, now, customerConfirmed: false);
         await CompleteLinkedIncidentsAndContractsAsync(payouts, ct);
 
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return 0;
-        }
-
-        if (tx is not null) await tx.CommitAsync(ct);
-        return payouts.Count;
+        return await PersistAsync(tx, ct) ? payouts.Count : 0;
     }
 
     private async Task<TimeSpan> GetAutoConfirmWindowAsync(CancellationToken ct)
@@ -981,10 +988,42 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Priva
 
     private async Task<Result<PayoutDto>> SavePayoutAsync(Payout payout, CancellationToken ct)
     {
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi thao tác."); }
+        if (!await PersistAsync(null, ct))
+            return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi thao tác.");
         return Result.Success(Map(payout));
     }
+
+    private async Task<bool> PersistAsync(IDbContextTransaction? tx, CancellationToken ct)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (Exception ex) when (IsConcurrentWrite(ex))
+        {
+            // PostgreSQL can reject a serializable transaction at SaveChanges or at Commit.
+            // Npgsql may wrap its serialization error in an InvalidOperationException.
+            // The caller owns/disposes tx, which rolls back if still active. A failed Commit
+            // may already have completed it, so attempting a second Rollback would throw.
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
+    private static bool IsConcurrentWrite(Exception exception) =>
+        exception is DbUpdateConcurrencyException ||
+        exception.GetBaseException() is PostgresException
+        {
+            SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected
+        } ||
+        exception.GetBaseException() is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_PayoutDetails_ProductId_Type" or "IX_PayoutDetails_IncidentReportId" or
+                "IX_FinancialTransactions_PayoutId" or "IX_Payouts_PayoutNumber"
+        };
 
     private static Result<T> Invalid<T>(string code, string message) => Result.Failure<T>(ApplicationError.Validation(code, message));
     private static Result<T> Missing<T>() => Result.Failure<T>(ApplicationError.NotFound("SETTLEMENT.NOT_FOUND", "Không tìm thấy dữ liệu quyết toán."));
