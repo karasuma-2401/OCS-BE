@@ -64,14 +64,17 @@ public sealed class ConsignmentHappyPathTests
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         var registration = await SendAsync(customer, HttpMethod.Post, "/api/auth/register", new
         {
-            fullName = "Nguyễn Ký Gửi", email = customerEmail,
-            phoneNumber = customerPhone, password = options.Password
+            fullName = "Nguyễn Ký Gửi",
+            email = customerEmail,
+            phoneNumber = customerPhone,
+            password = options.Password
         });
         var code = await readOtpAsync(customerEmail);
         Assert.Equal(6, code.Length);
         await SendAsync(customer, HttpMethod.Post, "/api/auth/otp/verify", new
         {
-            challengeId = registration.GetProperty("challengeId").GetGuid(), code,
+            challengeId = registration.GetProperty("challengeId").GetGuid(),
+            code,
             continuationToken = registration.GetProperty("continuationToken").GetString()
         });
         var login = await LoginAsync(customer, customerEmail, options.Password);
@@ -84,7 +87,9 @@ public sealed class ConsignmentHappyPathTests
         var slot = slots.EnumerateArray().First(item => item.GetProperty("isAvailable").GetBoolean());
         var appointment = await SendAsync(customer, HttpMethod.Post, "/api/appointments", new
         {
-            appointmentDate, timeSlotId = slot.GetProperty("id").GetGuid(), estimatedItemCount = 1
+            appointmentDate,
+            timeSlotId = slot.GetProperty("id").GetGuid(),
+            estimatedItemCount = 1
         });
         var appointmentId = appointment.GetProperty("id").GetGuid();
         Assert.Equal("Scheduled", appointment.GetProperty("status").GetString());
@@ -102,20 +107,31 @@ public sealed class ConsignmentHappyPathTests
         {
             version = profile.GetProperty("version").GetUInt32(),
             profileVersion = profile.GetProperty("profileVersion").GetUInt32(),
-            email = customerEmail, address = "123 Đường Kiểm Thử",
-            bankCode = "VCB", bankAccountNumber = "123456789", bankAccountHolderName = "NGUYEN KY GUI"
+            email = customerEmail,
+            address = "123 Đường Kiểm Thử",
+            bankCode = "VCB",
+            bankAccountNumber = "123456789",
+            bankAccountHolderName = "NGUYEN KY GUI"
         });
         var template = await GetAsync(staff, "/api/consignments/reception-template");
         var contract = await SendAsync(staff, HttpMethod.Post, "/api/consignments/reception", new
         {
-            appointmentId, intakeType = "Consignment", actualItemCount = 1, termDays = 60,
-            expiryHandling = "Return", templateVersion = template.GetProperty("version").GetGuid(),
+            appointmentId,
+            intakeType = "Consignment",
+            actualItemCount = 1,
+            termDays = 60,
+            expiryHandling = "Return",
+            templateVersion = template.GetProperty("version").GetGuid(),
             earlyWithdrawalFeeRate = template.GetProperty("earlyWithdrawalFeeRate").GetDecimal(),
             signature = new { contentType = "image/png", data = ConsignmentHappyPathFactory.PngBase64 },
             customerInfo = new
             {
-                fullName = "Nguyễn Ký Gửi", phoneNumber = customerPhone, email = customerEmail,
-                address = "123 Đường Kiểm Thử", bankCode = "VCB", bankAccountNumber = "123456789",
+                fullName = "Nguyễn Ký Gửi",
+                phoneNumber = customerPhone,
+                email = customerEmail,
+                address = "123 Đường Kiểm Thử",
+                bankCode = "VCB",
+                bankAccountNumber = "123456789",
                 bankAccountHolderName = "NGUYEN KY GUI"
             },
             items = new[] { new
@@ -147,7 +163,8 @@ public sealed class ConsignmentHappyPathTests
         Assert.True(lookup.GetProperty("canAddToCart").GetBoolean());
         var invoice = await SendAsync(staff, HttpMethod.Post, "/api/pos/checkout/cash", new
         {
-            productIds = new[] { productId }, cashGiven = 1000000m
+            productIds = new[] { productId },
+            cashGiven = 1000000m
         });
         Assert.Equal(1000000m, invoice.GetProperty("totalAmount").GetDecimal());
         Assert.Equal(0m, invoice.GetProperty("changeAmount").GetDecimal());
@@ -157,7 +174,8 @@ public sealed class ConsignmentHappyPathTests
         Assert.Equal(800000m, preview.GetProperty("totalAmount").GetDecimal());
         var payout = await SendAsync(manager, HttpMethod.Post, $"/api/settlements/contracts/{contractId}/payouts", new
         {
-            serviceFee = 0m, serviceFeeDescription = (string?)null
+            serviceFee = 0m,
+            serviceFeeDescription = (string?)null
         });
         var payoutId = payout.GetProperty("id").GetGuid();
         Assert.Equal("Pending", payout.GetProperty("status").GetString());
@@ -176,7 +194,8 @@ public sealed class ConsignmentHappyPathTests
         var proofPath = new Uri(upload.GetProperty("url").GetString()!, UriKind.Absolute).AbsolutePath;
         var transferred = await SendAsync(manager, HttpMethod.Post, $"/api/settlements/payouts/{payoutId}/transfer", new
         {
-            proofUrl = proofPath, bankTransactionReference = "QA-SIMULATED-TRANSFER-001"
+            proofUrl = proofPath,
+            bankTransactionReference = "QA-SIMULATED-TRANSFER-001"
         });
         Assert.Equal("Transferred", transferred.GetProperty("status").GetString());
         var customerPayout = Assert.Single((await GetAsync(customer, "/api/customer/payouts")).EnumerateArray());
@@ -260,10 +279,15 @@ public sealed class ConsignmentHappyPathFactory : WebApplicationFactory<Program>
         builder.ConfigureLogging(logging => logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Error));
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = "", ["Redis:ConnectionString"] = "",
-            ["R2:ServiceUrl"] = "", ["R2:BucketName"] = "qa-only",
-            ["Email:Provider"] = "TestSink", ["Firebase:ProjectId"] = "",
-            ["Jwt:Issuer"] = "qa", ["Jwt:Audience"] = "qa", ["Jwt:Key"] = JwtKey
+            ["ConnectionStrings:DefaultConnection"] = "",
+            ["Redis:ConnectionString"] = "",
+            ["R2:ServiceUrl"] = "",
+            ["R2:BucketName"] = "qa-only",
+            ["Email:Provider"] = "TestSink",
+            ["Firebase:ProjectId"] = "",
+            ["Jwt:Issuer"] = "qa",
+            ["Jwt:Audience"] = "qa",
+            ["Jwt:Key"] = JwtKey
         }));
         builder.ConfigureServices(services =>
         {
@@ -309,10 +333,15 @@ public sealed class ConsignmentHappyPathFactory : WebApplicationFactory<Program>
         {
             var account = new Account
             {
-                FullName = name, Email = email, PhoneNumber = phone, AccountType = AccountType.Internal,
+                FullName = name,
+                Email = email,
+                PhoneNumber = phone,
+                AccountType = AccountType.Internal,
                 Username = email[..email.IndexOf('@', StringComparison.Ordinal)],
-                Status = AccountStatus.Active, EmailVerifiedAt = DateTimeOffset.UtcNow,
-                PasswordHash = hasher.HashPassword(Password), EmployeeProfile = new EmployeeProfile()
+                Status = AccountStatus.Active,
+                EmailVerifiedAt = DateTimeOffset.UtcNow,
+                PasswordHash = hasher.HashPassword(Password),
+                EmployeeProfile = new EmployeeProfile()
             };
             account.EmployeeProfile.Id = account.Id;
             account.AccountRoles.Add(new AccountRole { AccountId = account.Id, RoleId = role });

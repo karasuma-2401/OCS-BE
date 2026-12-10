@@ -34,7 +34,9 @@ public sealed class ConsignmentAccessEdgeCaseTests
 
         using var registration = await SendAsync(outsider, HttpMethod.Post, "/api/auth/register", new
         {
-            fullName = "QA Other Customer", email = "qa.other@example.com", phoneNumber = "0900000099",
+            fullName = "QA Other Customer",
+            email = "qa.other@example.com",
+            phoneNumber = "0900000099",
             password = ConsignmentHappyPathFactory.Password
         });
         registration.EnsureSuccessStatusCode();
@@ -48,7 +50,8 @@ public sealed class ConsignmentAccessEdgeCaseTests
         verification.EnsureSuccessStatusCode();
         using var login = await SendAsync(outsider, HttpMethod.Post, "/api/auth/login", new
         {
-            email = "qa.other@example.com", password = ConsignmentHappyPathFactory.Password
+            email = "qa.other@example.com",
+            password = ConsignmentHappyPathFactory.Password
         });
         login.EnsureSuccessStatusCode();
 

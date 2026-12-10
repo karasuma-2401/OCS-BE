@@ -120,3 +120,11 @@ dotnet test --no-restore --filter 'FullyQualifiedName~ConsignmentEdgeCasePostgre
 ```
 
 Database fixture có quyền CREATE/DROP database UUID do test tự tạo. Không trỏ biến test vào database có dữ liệu sử dụng chung. Test tích hợp Neon/SMTP/R2 thật vẫn bị skip mặc định để tránh phát sinh ghi ngoài ý muốn.
+
+## Bổ sung sau kiểm tra CI của PR #40
+
+Workflow [48595219572](https://github.com/karasuma-2401/OCS-BE/actions/runs/48595219572) dừng ở `Format Check`: 75 diagnostic `WHITESPACE` trong bốn file test mới (`ConsignmentAccessEdgeCaseTests`, `ConsignmentEdgeCasePostgresTests`, `ConsignmentHappyPathTests`, `RealServicesHappyPathTests`). `Build and Test` cùng `Docker Build Verification` bị skip do phụ thuộc bước format; không có kết quả test/build thất bại trong workflow này.
+
+Đã chạy `dotnet format whitespace` giới hạn đúng bốn file trên để sửa xuống dòng/căn lề. Bản sửa CI không thay đổi production code, quy tắc nghiệp vụ, cấu hình workflow hay cấu hình SDK có sẵn trên máy. Log chẩn đoán và kiểm tra lại nằm trong thư mục `TestResults` được Git ignore, tiền tố `ci-format-`.
+
+Kiểm tra local sau sửa: `dotnet format OCS.sln --verify-no-changes --no-restore --verbosity diagnostic` đạt, exit 0, `Formatted 0 of 455 files`; hai test HTTP `ConsignmentHappyPathTests` và `ConsignmentAccessEdgeCaseTests` ở cấu hình Release đạt **2 passed, 0 failed, 0 skipped**. Đối chiếu nội dung bốn file với HEAD sau khi bỏ khoảng trắng xác nhận không thay đổi ký tự code; `git diff --check` đạt.

@@ -99,8 +99,13 @@ public sealed class RealServicesHappyPathTests
             }, options);
 
             var summary = await db.ConsignmentContracts.AsNoTracking().Where(item => item.Customer!.Account.Email == customerEmail)
-                .Select(item => new { item.Id, item.ContractNumber, item.Status,
-                    Payouts = item.Payouts.Select(payout => new { payout.PayoutNumber, payout.TotalAmount, payout.Status, payout.CustomerConfirmedAt }).ToArray() })
+                .Select(item => new
+                {
+                    item.Id,
+                    item.ContractNumber,
+                    item.Status,
+                    Payouts = item.Payouts.Select(payout => new { payout.PayoutNumber, payout.TotalAmount, payout.Status, payout.CustomerConfirmedAt }).ToArray()
+                })
                 .ToArrayAsync();
             await File.WriteAllTextAsync(Path.Combine(resultsDirectory, "qa-real-services-result.json"), JsonSerializer.Serialize(summary));
         }
@@ -122,9 +127,13 @@ public sealed class RealServicesHappyPathTests
         {
             var account = new Account
             {
-                FullName = $"QA {role} {runId}", Username = $"qa_{role.ToLowerInvariant()}_{runId}",
-                Email = $"qa.{role.ToLowerInvariant()}.{runId}@example.com", PhoneNumber = $"09{RandomNumberGenerator.GetInt32(10000000, 100000000)}",
-                AccountType = AccountType.Internal, Status = AccountStatus.Active, EmailVerifiedAt = DateTimeOffset.UtcNow,
+                FullName = $"QA {role} {runId}",
+                Username = $"qa_{role.ToLowerInvariant()}_{runId}",
+                Email = $"qa.{role.ToLowerInvariant()}.{runId}@example.com",
+                PhoneNumber = $"09{RandomNumberGenerator.GetInt32(10000000, 100000000)}",
+                AccountType = AccountType.Internal,
+                Status = AccountStatus.Active,
+                EmailVerifiedAt = DateTimeOffset.UtcNow,
                 PasswordHash = hasher.HashPassword(password)
             };
             account.EmployeeProfile = new EmployeeProfile { Id = account.Id, JobTitle = role };

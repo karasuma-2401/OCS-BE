@@ -321,12 +321,25 @@ public sealed class ConsignmentEdgeCasePostgresTests
     private static async Task<Guid> SeedQrAsync(TestDatabase database, Scenario data, bool expired = false)
     {
         await using var db = database.Context();
-        var invoice = new SaleInvoice { InvoiceNumber = "QR-" + Guid.NewGuid().ToString("N"), SoldByEmployeeId = data.StaffId,
-            TotalAmount = 1000000m, PaymentStatus = InvoicePaymentStatus.Unpaid,
-            Lines = [new SaleInvoiceLine { ProductId = data.ProductId, SalePrice = 1000000m }] };
-        var payment = new FinancialTransaction { SaleInvoice = invoice, PerformedByEmployeeId = data.StaffId,
-            PaymentMethod = PaymentMethod.VietQr, Status = FinancialTransactionStatus.Pending, Type = FinancialTransactionType.Income,
-            Amount = 1000000m, PaymentReference = "OCS261210ABC234", ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 10) };
+        var invoice = new SaleInvoice
+        {
+            InvoiceNumber = "QR-" + Guid.NewGuid().ToString("N"),
+            SoldByEmployeeId = data.StaffId,
+            TotalAmount = 1000000m,
+            PaymentStatus = InvoicePaymentStatus.Unpaid,
+            Lines = [new SaleInvoiceLine { ProductId = data.ProductId, SalePrice = 1000000m }]
+        };
+        var payment = new FinancialTransaction
+        {
+            SaleInvoice = invoice,
+            PerformedByEmployeeId = data.StaffId,
+            PaymentMethod = PaymentMethod.VietQr,
+            Status = FinancialTransactionStatus.Pending,
+            Type = FinancialTransactionType.Income,
+            Amount = 1000000m,
+            PaymentReference = "OCS261210ABC234",
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 10)
+        };
         db.FinancialTransactions.Add(payment);
         await db.SaveChangesAsync();
         return payment.Id;
@@ -369,9 +382,15 @@ public sealed class ConsignmentEdgeCasePostgresTests
         var now = DateTimeOffset.UtcNow;
         var contract = new ConsignmentContract
         {
-            ContractNumber = "KG-" + suffix, CustomerId = customer.Id, CreatedByEmployeeId = staff.Id,
-            SignedAt = now.AddDays(-10), EndsAt = now.AddDays(20), Status = ConsignmentContractStatus.Active,
-            BankCodeSnapshot = "VCB", BankAccountNumberSnapshot = "123456789", BankAccountHolderSnapshot = "QA CUSTOMER"
+            ContractNumber = "KG-" + suffix,
+            CustomerId = customer.Id,
+            CreatedByEmployeeId = staff.Id,
+            SignedAt = now.AddDays(-10),
+            EndsAt = now.AddDays(20),
+            Status = ConsignmentContractStatus.Active,
+            BankCodeSnapshot = "VCB",
+            BankAccountNumberSnapshot = "123456789",
+            BankAccountHolderSnapshot = "QA CUSTOMER"
         };
         var product = new Product { Name = "Coat", Barcode = "BC-" + suffix, Size = "M", Brand = brand, Category = category };
         product.AssignConsignmentTerms(contract.Id, 1000000m, brand);
@@ -379,16 +398,31 @@ public sealed class ConsignmentEdgeCasePostgresTests
         if (sold) product.MarkSold();
         db.AddRange(new CustomerProfile { Id = customer.Id, Account = customer }, new EmployeeProfile { Id = staff.Id, Account = staff }, contract, product);
         if (sold)
-            db.SaleInvoices.Add(new SaleInvoice { InvoiceNumber = "INV-" + suffix, SoldByEmployeeId = staff.Id, TotalAmount = 1000000m,
-                PaymentStatus = InvoicePaymentStatus.Paid, Lines = [new SaleInvoiceLine { ProductId = product.Id, SalePrice = 1000000m }] });
+            db.SaleInvoices.Add(new SaleInvoice
+            {
+                InvoiceNumber = "INV-" + suffix,
+                SoldByEmployeeId = staff.Id,
+                TotalAmount = 1000000m,
+                PaymentStatus = InvoicePaymentStatus.Paid,
+                Lines = [new SaleInvoiceLine { ProductId = product.Id, SalePrice = 1000000m }]
+            });
         Payout? payout = null;
         if (payoutStatus is not null)
         {
-            payout = new Payout { PayoutNumber = "PO-" + suffix, ConsignmentContractId = contract.Id, CreatedByEmployeeId = staff.Id,
-                ApprovedByEmployeeId = staff.Id, Status = payoutStatus.Value, TotalAmount = 800000m,
-                BankCode = "VCB", BankAccountNumber = "123456789", BankAccountHolder = "QA CUSTOMER",
+            payout = new Payout
+            {
+                PayoutNumber = "PO-" + suffix,
+                ConsignmentContractId = contract.Id,
+                CreatedByEmployeeId = staff.Id,
+                ApprovedByEmployeeId = staff.Id,
+                Status = payoutStatus.Value,
+                TotalAmount = 800000m,
+                BankCode = "VCB",
+                BankAccountNumber = "123456789",
+                BankAccountHolder = "QA CUSTOMER",
                 TransferredAt = payoutStatus == PayoutStatus.Transferred ? now.AddDays(-3) : null,
-                AutoConfirmAt = payoutStatus == PayoutStatus.Transferred ? now.AddMinutes(-1) : null };
+                AutoConfirmAt = payoutStatus == PayoutStatus.Transferred ? now.AddMinutes(-1) : null
+            };
             db.Payouts.Add(payout);
         }
         await db.SaveChangesAsync();
