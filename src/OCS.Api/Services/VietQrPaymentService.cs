@@ -33,6 +33,9 @@ public sealed partial class VietQrPaymentService(
                 ApplicationError.Validation("POS.INVALID_INVOICE_ID", "Mã hóa đơn không hợp lệ."));
         }
 
+        await using var reconciliation = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
         var invoice = await db.SaleInvoices
             .SingleOrDefaultAsync(x => x.Id == request.SaleInvoiceId, cancellationToken);
 
@@ -91,7 +94,8 @@ public sealed partial class VietQrPaymentService(
         {
             if (hasExpiredOrSuperseded)
             {
-                await db.SaveChangesAsync(cancellationToken);
+                if (!await SavePaymentAsync(reconciliation, cancellationToken))
+                    return Result.Failure<VietQrPaymentSessionDto>(PaymentConflict());
             }
 
             return Result.Success(Map(activePending, invoice, now));
@@ -155,15 +159,8 @@ public sealed partial class VietQrPaymentService(
 
         db.FinancialTransactions.Add(transaction);
 
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
-        {
-            return Result.Failure<VietQrPaymentSessionDto>(
-                ApplicationError.Conflict("POS.REFERENCE_CONFLICT", "Mã tham chiếu giao dịch bị trùng lặp. Vui lòng thử lại."));
-        }
+        if (!await SavePaymentAsync(reconciliation, cancellationToken))
+            return Result.Failure<VietQrPaymentSessionDto>(PaymentConflict());
 
         return Result.Success(Map(transaction, invoice, now));
     }
@@ -242,8 +239,8 @@ public sealed partial class VietQrPaymentService(
 
         if (hasChanges)
         {
-            await db.SaveChangesAsync(cancellationToken);
-            if (reconciliation is not null) await reconciliation.CommitAsync(cancellationToken);
+            if (!await SavePaymentAsync(reconciliation, cancellationToken))
+                return Result.Failure<VietQrPaymentSessionDto>(PaymentConflict());
         }
 
         return Result.Success(Map(transaction, invoice, now));
@@ -387,7 +384,7 @@ public sealed partial class VietQrPaymentService(
             {
                 var result = await ReconcileWithdrawalWebhookAsync(transaction, item, now, cancellationToken);
                 if (!result.IsSuccess) return result;
-                if (!await SaveWithdrawalPaymentAsync(reconciliation, cancellationToken))
+                if (!await SavePaymentAsync(reconciliation, cancellationToken))
                     return Result.Failure<VietQrWebhookProcessResultDto>(WithdrawalQrConflict());
                 return result;
             }
@@ -432,8 +429,8 @@ public sealed partial class VietQrPaymentService(
                 return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict(
                     "POS.PAYMENT_PRODUCT_CONFLICT", "Đã nhận thanh toán cho sản phẩm không còn bán được; cần đối soát thủ công."));
             await CompletePaymentReconciliationAsync(transaction, invoice, bankRef, now, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-            if (reconciliation is not null) await reconciliation.CommitAsync(cancellationToken);
+            if (!await SavePaymentAsync(reconciliation, cancellationToken))
+                return Result.Failure<VietQrWebhookProcessResultDto>(PaymentConflict());
 
             return Result.Success(new VietQrWebhookProcessResultDto(
                 Processed: true,
@@ -513,6 +510,9 @@ public sealed partial class VietQrPaymentService(
 
         return await GetStatusAsync(transactionId, cancellationToken);
     }
+
+    private static ApplicationError PaymentConflict() => ApplicationError.Conflict(
+        "POS.PAYMENT_CONFLICT", "Dữ liệu thanh toán vừa thay đổi. Vui lòng kiểm tra lại hóa đơn trước khi thử lại.");
 
     private Task<bool> HasUnavailableProductsAsync(SaleInvoice invoice, DateTimeOffset now,
         CancellationToken ct)

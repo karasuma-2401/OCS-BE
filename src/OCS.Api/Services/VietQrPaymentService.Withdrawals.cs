@@ -69,7 +69,7 @@ public sealed partial class VietQrPaymentService
         }
         // Serialize QR creation/rotation with another cashier, rejection and manual collection.
         row.Version = Guid.NewGuid();
-        if (!await SaveWithdrawalPaymentAsync(tx, ct)) return Result.Failure<WithdrawalVietQrSessionDto>(WithdrawalQrConflict());
+        if (!await SavePaymentAsync(tx, ct)) return Result.Failure<WithdrawalVietQrSessionDto>(WithdrawalQrConflict());
         return Result.Success(MapWithdrawalPayment(active, row, now));
     }
 
@@ -89,7 +89,7 @@ public sealed partial class VietQrPaymentService
         {
             payment.Status = FinancialTransactionStatus.Failed;
             row.Version = Guid.NewGuid();
-            if (!await SaveWithdrawalPaymentAsync(tx, ct)) return Result.Failure<WithdrawalVietQrSessionDto>(WithdrawalQrConflict());
+            if (!await SavePaymentAsync(tx, ct)) return Result.Failure<WithdrawalVietQrSessionDto>(WithdrawalQrConflict());
         }
         return Result.Success(MapWithdrawalPayment(payment, row, now));
     }
@@ -135,7 +135,7 @@ public sealed partial class VietQrPaymentService
         row.PaymentStatus == InvoicePaymentStatus.Unpaid && !row.PaidAt.HasValue && row.TotalPenaltyAmount > 0 &&
         row.Items.Count > 0 && row.Items.All(i => i.Product.Status == ProductStatus.OnSale && i.Product.IsReservedForWithdrawal);
 
-    private async Task<bool> SaveWithdrawalPaymentAsync(IDbContextTransaction? tx, CancellationToken ct)
+    private async Task<bool> SavePaymentAsync(IDbContextTransaction? tx, CancellationToken ct)
     {
         try
         {
@@ -144,10 +144,9 @@ public sealed partial class VietQrPaymentService
             return true;
         }
         catch (Exception ex) when (ex is DbUpdateConcurrencyException ||
-            ex is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.UniqueViolation } ||
-            ex is DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.UniqueViolation } })
+            ex.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.UniqueViolation })
         {
-            if (tx is not null) await tx.RollbackAsync(ct);
+            // The owning scope disposes/rolls back an active transaction; failed Commit may already complete it.
             db.ChangeTracker.Clear();
             return false;
         }
