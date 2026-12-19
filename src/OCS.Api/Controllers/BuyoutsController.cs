@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using OCS.Api.Authorization;
 using OCS.Api.Extensions;
 using OCS.Api.Models.Buyouts;
+using OCS.Api.Models.Consignments;
 using OCS.Api.Services;
 
 namespace OCS.Api.Controllers;
@@ -30,6 +31,12 @@ public sealed class BuyoutsController(BuyoutService service) : ControllerBase
     [Authorize(Policy = PermissionCatalog.AppointmentsStaffReception)]
     public async Task<IActionResult> Customers([FromQuery] string? query, CancellationToken ct) =>
         Actor() is Guid id ? (await service.FindCustomersAsync(id, query, ct)).ToActionResult(this) : Unauthorized();
+
+    [HttpPost("customers")]
+    [Authorize(Policy = PermissionCatalog.AppointmentsStaffReception)]
+    [Authorize(Policy = PermissionCatalog.CustomersRead)]
+    public async Task<IActionResult> CreateCustomer(ReceptionCustomerInfoDto request, CancellationToken ct) =>
+        Actor() is Guid id ? (await service.CreateCustomerAsync(id, request, ct)).ToActionResult(this) : Unauthorized();
 
     /// <summary>Ghi nhan san pham da kiem dinh dat tieu chuan.</summary>
     [HttpPost("inspections")]
