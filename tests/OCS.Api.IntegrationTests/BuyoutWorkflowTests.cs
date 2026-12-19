@@ -20,6 +20,7 @@ using OCS.Api.Controllers;
 using OCS.Api.Contracts.Categories;
 using OCS.Api.Entities;
 using OCS.Api.Models.Buyouts;
+using OCS.Api.Models.Consignments;
 using OCS.Api.Services;
 using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Notifications;
@@ -28,6 +29,34 @@ namespace OCS.Api.IntegrationTests;
 
 public sealed class BuyoutWorkflowTests
 {
+    [Fact]
+    public async Task ReceptionCustomerCanBeCreatedSearchedAndUsedWhilePendingActivation()
+    {
+        await using var db = NewDb();
+        var (staff, _, _, brand, category, _) = await SeedAsync(db);
+        var service = new BuyoutService(db, TimeProvider.System);
+        var request = new ReceptionCustomerInfoDto { FullName = "Test Reception", PhoneNumber = "0987654321", BankCode = "VCB", BankAccountNumber = "123456", BankAccountHolderName = "TEST" };
+        Assert.False((await service.CreateCustomerAsync(Guid.NewGuid(), request, default)).IsSuccess);
+        var created = await service.CreateCustomerAsync(staff, request, default);
+        Assert.True(created.IsSuccess);
+        Assert.Equal("VCB", created.Data!.BankCode);
+        Assert.False((await service.CreateCustomerAsync(staff, request, default)).IsSuccess);
+        var account = await db.Accounts.SingleAsync(a => a.Id == created.Data.Id);
+        account.Status = AccountStatus.PendingActivation;
+        await db.SaveChangesAsync();
+        var stored = await db.CustomerProfiles.AsNoTracking().Include(c => c.Account).SingleAsync(c => c.Id == account.Id);
+        Assert.Equal(CustomerStatus.Active, stored.Status);
+        Assert.Equal(AccountStatus.PendingActivation, stored.Account.Status);
+        Assert.Equal("Test Reception", stored.Account.FullName);
+        Assert.Equal(AccountType.Customer, stored.Account.AccountType);
+        Assert.Contains(await db.CustomerProfiles.AsNoTracking().Where(c => c.Status == CustomerStatus.Active && c.Account.AccountType == AccountType.Customer && (c.Account.Status == AccountStatus.Active || c.Account.Status == AccountStatus.PendingActivation) && c.Account.FullName.ToLower().Contains("reception")).Select(c => c.Id).ToListAsync(), id => id == account.Id);
+        Assert.Contains((await service.FindCustomersAsync(staff, "Reception", default)).Data!, c => c.Id == account.Id);
+        Assert.Contains((await service.FindCustomersAsync(staff, "098765", default)).Data!, c => c.Id == account.Id);
+        var inspection = await service.InspectAsync(staff, new(account.Id, "Jacket", "M", null, 90, brand, category, "Passed", true), default);
+        Assert.True(inspection.IsSuccess);
+        Assert.True((await service.CreateAsync(staff, new(inspection.Data!.Id, 100, 200), default)).IsSuccess);
+    }
+
     [Fact]
     public async Task NewBuyoutsUseVietnamDateAndDistinctSequenceNumbers()
     {

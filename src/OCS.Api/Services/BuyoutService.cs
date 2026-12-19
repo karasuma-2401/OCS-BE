@@ -5,6 +5,8 @@ using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
 using OCS.Api.Models.Buyouts;
+using OCS.Api.Models.Consignments;
+using OCS.Api.Models.Contracts;
 using OCS.Api.Authorization;
 using OCS.Api.Interfaces.Services;
 
@@ -25,11 +27,38 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         if (string.IsNullOrEmpty(term) || term.Length is < 2 or > 100)
             return Invalid<IReadOnlyList<BuyoutCustomerResponse>>("Nhập từ 2 đến 100 ký tự tên hoặc số điện thoại khách hàng.");
         var customers = await db.CustomerProfiles.AsNoTracking()
-            .Where(c => c.Status == CustomerStatus.Active && c.Account.AccountType == AccountType.Customer && c.Account.Status == AccountStatus.Active &&
+            .Where(c => c.Status == CustomerStatus.Active && c.Account.AccountType == AccountType.Customer && (c.Account.Status == AccountStatus.Active || c.Account.Status == AccountStatus.PendingActivation) &&
                 (c.Account.FullName.ToLower().Contains(term) || c.Account.PhoneNumber.Contains(term)))
             .OrderBy(c => c.Account.FullName).ThenBy(c => c.Id).Take(20)
             .Select(c => new BuyoutCustomerResponse(c.Id, c.Account.FullName, c.Account.PhoneNumber)).ToListAsync(ct);
         return Result.Success<IReadOnlyList<BuyoutCustomerResponse>>(customers);
+    }
+
+    public async Task<Result<ContractCustomerResponse>> CreateCustomerAsync(Guid actor, ReceptionCustomerInfoDto request, CancellationToken ct)
+    {
+        if (!await EmployeeActive(actor, ct)) return Fail<ContractCustomerResponse>("BUYOUT.EMPLOYEE_INVALID", "Cần tài khoản nhân viên đang làm việc.");
+        var name = request.FullName?.Trim() ?? string.Empty;
+        var phone = request.PhoneNumber?.Trim() ?? string.Empty;
+        if (name.Length is < 1 or > 200 || phone.Length != 10 || phone[0] != '0' || phone.Any(c => c < '0' || c > '9'))
+            return Invalid<ContractCustomerResponse>("Vui lòng nhập họ tên và số điện thoại hợp lệ.");
+        var email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim();
+        var identity = string.IsNullOrWhiteSpace(request.IdentityNumber) ? null : request.IdentityNumber.Trim();
+        var bank = new[] { request.BankCode, request.BankAccountNumber, request.BankAccountHolderName };
+        if (bank.Any(x => !string.IsNullOrWhiteSpace(x)) && bank.Any(string.IsNullOrWhiteSpace))
+            return Invalid<ContractCustomerResponse>("Vui lòng nhập đầy đủ thông tin tài khoản ngân hàng.");
+        var normalizedEmail = EmailIdentity.Normalize(email);
+        if (email is not null && normalizedEmail is null) return Invalid<ContractCustomerResponse>("Email không hợp lệ.");
+        if (await db.Accounts.AnyAsync(a => (a.AccountType == AccountType.Customer && (a.PhoneNumber == phone || (identity != null && a.IdentityNumber == identity))) || (normalizedEmail != null && a.NormalizedEmail == normalizedEmail), ct))
+            return Conflict<ContractCustomerResponse>("Số điện thoại, email hoặc giấy tờ đã được sử dụng. Hãy tra cứu hồ sơ hiện có.");
+        var id = Guid.NewGuid();
+        var account = new Account { Id = id, AccountType = AccountType.Customer, FullName = name, PhoneNumber = phone, Email = email, IdentityNumber = identity, Status = AccountStatus.Active, CreatedByAccountId = actor };
+        var profile = new CustomerProfile { Id = id, Account = account, Status = CustomerStatus.Active, Address = request.Address?.Trim(), BankCode = request.BankCode?.Trim().ToUpperInvariant(), BankAccountNumber = request.BankAccountNumber?.Trim(), BankAccountHolderName = request.BankAccountHolderName?.Trim() };
+        db.Accounts.Add(account);
+        db.CustomerProfiles.Add(profile);
+        db.AccountRoles.Add(new AccountRole { AccountId = id, RoleId = Role.CustomerRoleId });
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }) { return Conflict<ContractCustomerResponse>("Thông tin khách đã tồn tại. Hãy tra cứu hồ sơ hiện có."); }
+        return Result.Success(new ContractCustomerResponse(id, name, phone, account.Email, account.IdentityNumber, profile.Address, profile.BankCode, profile.BankAccountNumber, profile.BankAccountHolderName, account.Version, profile.Version));
     }
 
     public async Task<Result<BuyoutInspectionResponse>> InspectAsync(Guid actor, CreateBuyoutInspectionRequest request, CancellationToken ct)
@@ -39,7 +68,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
             string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 200 || string.IsNullOrWhiteSpace(request.Size) || request.Size.Trim().Length > 30 ||
             string.IsNullOrWhiteSpace(request.InspectionNotes) || request.InspectionNotes.Trim().Length > 1000 || request.Description?.Length > 2000 || request.ConditionPercentage is < 0 or > 100)
             return Invalid<BuyoutInspectionResponse>("Cần kết quả kiểm định đạt và thông tin sản phẩm hợp lệ.");
-        var customerName = await db.CustomerProfiles.Where(c => c.Id == request.CustomerId && c.Status == CustomerStatus.Active && c.Account.Status == AccountStatus.Active && c.Account.AccountType == AccountType.Customer).Select(c => c.Account.FullName).SingleOrDefaultAsync(ct);
+        var customerName = await db.CustomerProfiles.Where(c => c.Id == request.CustomerId && c.Status == CustomerStatus.Active && (c.Account.Status == AccountStatus.Active || c.Account.Status == AccountStatus.PendingActivation) && c.Account.AccountType == AccountType.Customer).Select(c => c.Account.FullName).SingleOrDefaultAsync(ct);
         if (customerName is null)
             return Invalid<BuyoutInspectionResponse>("Khách hàng không tồn tại hoặc không hoạt động.");
         var brandName = await db.Brands.Where(b => b.Id == request.BrandId && b.IsActive).Select(b => b.Name).SingleOrDefaultAsync(ct);
@@ -69,7 +98,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         if (request.InspectionId == Guid.Empty || !Money(request.PurchasePrice) || request.PurchasePrice == 0 || !Money(request.ListedPrice) || request.ListedPrice == 0) return Invalid<BuyoutResponse>("Cần bản kiểm định và giá mua, giá bán hợp lệ.");
         var inspection = await db.BuyoutInspections.Include(i => i.Customer).ThenInclude(c => c.Account).Include(i => i.Brand).Include(i => i.Category).SingleOrDefaultAsync(i => i.Id == request.InspectionId, ct);
         if (inspection is null) return Missing<BuyoutResponse>();
-        if (inspection.Customer.Status != CustomerStatus.Active || inspection.Customer.Account.Status != AccountStatus.Active || !inspection.Brand.IsActive || !inspection.Category.IsActive)
+        if (inspection.Customer.Status != CustomerStatus.Active || (inspection.Customer.Account.Status != AccountStatus.Active && inspection.Customer.Account.Status != AccountStatus.PendingActivation) || !inspection.Brand.IsActive || !inspection.Category.IsActive)
             return Invalid<BuyoutResponse>("Khách hàng, thương hiệu và danh mục phải đang hoạt động.");
         if (await db.BuyoutProposalItems.AnyAsync(i => i.InspectionId == inspection.Id && i.IsActive, ct)) return Conflict<BuyoutResponse>("Sản phẩm kiểm định đã có phiếu thu mua đang hoạt động.");
         await using var transaction = await LockApprovalConfigAsync(ct);
