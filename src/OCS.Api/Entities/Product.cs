@@ -11,6 +11,11 @@ public sealed class Product : BaseEntity
 
     public string Size { get; set; } = string.Empty;
 
+    public string? Color { get; set; }
+
+    // Only the first product of an intake carries its unique retry key.
+    public Guid? IntakeRequestId { get; set; }
+
     public string? Material { get; set; }
 
     public string? Description { get; set; }
@@ -133,9 +138,37 @@ public sealed class Product : BaseEntity
         AgreementEvidence = evidence.Trim();
     }
 
+    public string SourceLabel() => SourceType switch
+    {
+        ProductSourceType.Consignment => "Ký gửi",
+        ProductSourceType.Buyout => "Thu mua",
+        ProductSourceType.StoreOwned => "Hàng cửa hàng",
+        _ => throw new InvalidOperationException("Unknown product source.")
+    };
+
+    public void AssignStoreTerms(decimal listedPrice, decimal cost)
+    {
+        EnsureUnassigned();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(listedPrice);
+        ArgumentOutOfRangeException.ThrowIfNegative(cost);
+        SourceType = ProductSourceType.StoreOwned;
+        ListedPrice = listedPrice;
+        PurchasePrice = cost;
+        ApprovalStatus = ProductApprovalStatus.Approved;
+    }
+
+    public void ChangeStoreCost(decimal cost)
+    {
+        if (SourceType != ProductSourceType.StoreOwned || Status is not (ProductStatus.PendingProcessing or ProductStatus.OnSale))
+            throw new InvalidOperationException("Only unsold store products can change cost.");
+        ArgumentOutOfRangeException.ThrowIfNegative(cost);
+        PurchasePrice = cost;
+    }
+
     public void OfferForSale()
     {
-        if (Status != ProductStatus.PendingProcessing || ConsignmentContractId is null && BuyoutId is null)
+        if (Status != ProductStatus.PendingProcessing ||
+            (SourceType == ProductSourceType.StoreOwned ? PurchasePrice is null || ListedPrice <= 0 : ConsignmentContractId is null && BuyoutId is null))
         {
             throw new InvalidOperationException("Only an appraised product can be offered for sale.");
         }
@@ -155,7 +188,7 @@ public sealed class Product : BaseEntity
 
     private void EnsureUnassigned()
     {
-        if (Status != ProductStatus.PendingProcessing || ConsignmentContractId is not null || BuyoutId is not null)
+        if (Status != ProductStatus.PendingProcessing || SourceType == ProductSourceType.StoreOwned || ConsignmentContractId is not null || BuyoutId is not null)
         {
             throw new InvalidOperationException("Product terms have already been fixed.");
         }

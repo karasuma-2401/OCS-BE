@@ -38,7 +38,8 @@ public enum BuyoutStatus
 public enum ProductSourceType
 {
     Consignment = 0,
-    Buyout = 1
+    Buyout = 1,
+    StoreOwned = 2
 }
 
 public enum ProductStatus

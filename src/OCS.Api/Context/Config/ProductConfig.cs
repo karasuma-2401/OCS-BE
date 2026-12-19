@@ -53,6 +53,17 @@ public sealed class ProductConfig : IEntityTypeConfiguration<Product>
                     AND "AgreedCommissionRate" IS NULL
                     AND "AgreedBrandTier" IS NULL
                 )
+                OR
+                (
+                    "SourceType" = 'StoreOwned'
+                    AND "ConsignmentContractId" IS NULL
+                    AND "BuyoutId" IS NULL
+                    AND "PurchasePrice" IS NOT NULL
+                    AND "ListedPrice" > 0
+                    AND "AgreedCommissionRate" IS NULL
+                    AND "AgreedBrandTier" IS NULL
+                    AND "AgreedListedPrice" IS NULL
+                )
                 """);
 
             table.HasCheckConstraint(
@@ -92,6 +103,9 @@ public sealed class ProductConfig : IEntityTypeConfiguration<Product>
         builder.Property(x => x.Size)
             .HasMaxLength(30)
             .IsRequired();
+
+        builder.HasIndex(x => x.IntakeRequestId).IsUnique();
+        builder.Property(x => x.Color).HasMaxLength(100);
 
         builder.Property(x => x.Material)
             .HasMaxLength(100);

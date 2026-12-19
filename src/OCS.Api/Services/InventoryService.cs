@@ -8,7 +8,7 @@ using OCS.Api.Models.Products;
 
 namespace OCS.Api.Services;
 
-public sealed class InventoryService(AppDbContext db)
+public sealed partial class InventoryService(AppDbContext db)
 {
     private IQueryable<Product> Products() => db.Products.Include(x => x.Brand).Include(x => x.Category)
         .Include(x => x.StorageLocation).Include(x => x.ConsignmentContract).Include(x => x.Buyout).Include(x => x.Images);
@@ -82,7 +82,7 @@ public sealed class InventoryService(AppDbContext db)
             PendingProcessingCount: buckets.Where(x => x.Status == ProductStatus.PendingProcessing).Sum(x => x.Count));
     }
 
-    public async Task<Result<InventoryDetailDto>> DetailAsync(Guid id, CancellationToken ct)
+    public async Task<Result<InventoryDetailDto>> DetailAsync(Guid id, CancellationToken ct, bool canManageStore = false)
     {
         var product = await Products().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (product is null) return Missing<InventoryDetailDto>();
@@ -93,6 +93,7 @@ public sealed class InventoryService(AppDbContext db)
             .Select(x => new { x.PreviousStatus, x.NewStatus, x.Reason, x.ChangedByAccountId, x.OccurredAt }).ToListAsync(ct);
         events.AddRange(statusEvents.Select(x => new InventoryEventDto("Status", x.PreviousStatus?.ToString(),
             x.NewStatus.ToString(), x.Reason, x.ChangedByAccountId, x.OccurredAt)));
+        if (!canManageStore && product.SourceType == ProductSourceType.StoreOwned) events.RemoveAll(x => x.Action == "Cost");
         var actorIds = events.Where(x => x.ActorAccountId.HasValue).Select(x => x.ActorAccountId!.Value).Distinct().ToArray();
         var actorNames = actorIds.Length == 0
             ? new Dictionary<Guid, string>()
@@ -104,7 +105,7 @@ public sealed class InventoryService(AppDbContext db)
         var images = product.Images.Where(x => x.ImageType is ProductImageType.Cover or ProductImageType.Detail)
             .OrderBy(x => x.SortOrder).Select(x => new InventoryImageDto(x.Id, x.Url, x.ImageType.ToString(), x.SortOrder)).ToArray();
         return Result.Success(new InventoryDetailDto(Map(product), product.AgreementEvidence, product.AgreedListedPrice, images,
-            resolvedEvents, product.PurchasePrice));
+            resolvedEvents, product.SourceType == ProductSourceType.StoreOwned && !canManageStore ? null : product.PurchasePrice));
     }
 
     public async Task<List<InventoryLocationDto>> LocationsAsync(CancellationToken ct)
@@ -327,10 +328,13 @@ public sealed class InventoryService(AppDbContext db)
         var product = await Products().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (product is null) return Missing<InventoryProductDto>();
         if (request.ExpectedVersion == Guid.Empty || product.InventoryVersion != request.ExpectedVersion) return Conflict();
-        if (product.SourceType != ProductSourceType.Buyout || !IsApprovedBuyout(product.Buyout) ||
+        if ((product.SourceType == ProductSourceType.StoreOwned ? request.Price <= 0 :
+                product.SourceType != ProductSourceType.Buyout || !IsApprovedBuyout(product.Buyout)) ||
             product.Status is not (ProductStatus.PendingProcessing or ProductStatus.OnSale))
-            return Invalid("Chỉ được đổi giá hàng mua đứt đã duyệt và chưa kết thúc.");
+            return Invalid("Chỉ đổi giá hàng mua đứt đã duyệt hoặc hàng cửa hàng chưa bán. Giá hàng cửa hàng phải lớn hơn 0.");
         var reason = request.Reason?.Trim();
+        if (product.SourceType == ProductSourceType.StoreOwned && await db.SaleInvoiceLines.AnyAsync(x => x.ProductId == id, ct))
+            return Invalid("Không thể đổi giá khi sản phẩm đã có trong hóa đơn.");
         if (request.Price < 0 || request.Price > 9999999999999999.99m || decimal.Round(request.Price, 2) != request.Price || string.IsNullOrWhiteSpace(reason) || reason.Length > 1000)
             return Invalid("Nhập giá hợp lệ và lý do thay đổi không quá 1000 ký tự.");
         if (product.ListedPrice == request.Price) return Result.Success(Map(product));
@@ -348,11 +352,16 @@ public sealed class InventoryService(AppDbContext db)
             return Invalid("Chỉ sửa thông tin sản phẩm đang xử lý hoặc đang bán.");
         var name = request.Name?.Trim(); var size = request.Size?.Trim(); var description = request.Description?.Trim();
         if (string.IsNullOrWhiteSpace(name) || name.Length > 200 || string.IsNullOrWhiteSpace(size) || size.Length > 30 ||
-            description?.Length > 2000 || request.ConditionPercentage is < 0 or > 100)
+            description?.Length > 2000 || request.Color?.Length > 100 || request.Material?.Length > 100 || request.ConditionPercentage is < 0 or > 100)
             return Invalid("Kiểm tra tên, kích thước và tình trạng sản phẩm.");
-        var oldValue = System.Text.Json.JsonSerializer.Serialize(new { product.Name, product.Size, product.Description, product.ConditionPercentage });
+        var oldValue = System.Text.Json.JsonSerializer.Serialize(new { product.Name, product.Size, product.Description, product.ConditionPercentage, product.Color, product.Material });
         product.Name = name; product.Size = size; product.Description = description; product.ConditionPercentage = request.ConditionPercentage;
-        var newValue = System.Text.Json.JsonSerializer.Serialize(new { product.Name, product.Size, product.Description, product.ConditionPercentage });
+        if (product.SourceType == ProductSourceType.StoreOwned)
+        {
+            if (request.Color is not null) product.Color = request.Color.Trim();
+            if (request.Material is not null) product.Material = request.Material.Trim();
+        }
+        var newValue = System.Text.Json.JsonSerializer.Serialize(new { product.Name, product.Size, product.Description, product.ConditionPercentage, product.Color, product.Material });
         // History values have a bounded length; the audit log preserves the individual fields.
         return await SaveAsync(product, actor, "Details", oldValue[..Math.Min(oldValue.Length, 1000)],
             newValue[..Math.Min(newValue.Length, 1000)], null, ct);
@@ -366,6 +375,7 @@ public sealed class InventoryService(AppDbContext db)
         !string.IsNullOrWhiteSpace(p.Size) && p.Brand.IsActive && p.Category.IsActive && p.ListedPrice >= 0 &&
         (p.SourceType == ProductSourceType.Consignment
             ? p.ConsignmentContract is { Status: ConsignmentContractStatus.Active } contract && contract.IsWithinTerm(DateTimeOffset.UtcNow)
+            : p.SourceType == ProductSourceType.StoreOwned ? p.PurchasePrice >= 0 && p.ListedPrice > 0
             : p.SourceType == ProductSourceType.Buyout && IsApprovedBuyout(p.Buyout));
 
     private static bool IsApprovedBuyout(Buyout? buyout) => buyout is { Status: BuyoutStatus.Approved } &&
@@ -393,7 +403,7 @@ public sealed class InventoryService(AppDbContext db)
         p.SourceType == ProductSourceType.Consignment ? p.ConsignmentContract?.ContractNumber : p.Buyout?.BuyoutNumber, p.Status.ToString(),
         p.ApprovalStatus.ToString(), p.InventoryVersion,
         p.StorageLocation is null ? null : new(p.StorageLocation.Id, p.StorageLocation.Code, p.StorageLocation.Name),
-        p.Images.OrderBy(x => x.SortOrder).FirstOrDefault(x => x.ImageType == ProductImageType.Cover)?.Url);
+        p.Images.OrderBy(x => x.SortOrder).FirstOrDefault(x => x.ImageType == ProductImageType.Cover)?.Url, p.Color, p.Material);
     private static Result<T> Missing<T>() => Result.Failure<T>(ApplicationError.NotFound("PRODUCT.NOT_FOUND", "Không tìm thấy sản phẩm."));
     private static Result<InventoryProductDto> Conflict() => Result.Failure<InventoryProductDto>(ApplicationError.Conflict("INVENTORY.CONFLICT", "Sản phẩm vừa thay đổi. Vui lòng tải lại."));
     private static Result<InventoryProductDto> Invalid(string message) => Result.Failure<InventoryProductDto>(ApplicationError.Conflict("INVENTORY.INVALID", message));

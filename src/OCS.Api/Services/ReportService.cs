@@ -90,6 +90,17 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
                 buyoutProfitByBucket.GetValueOrDefault(b.Key, 0m));
         }).ToArray();
 
+        // Count each paid line once even when a payment has multiple attempts.
+        var storeSales = await db.SaleInvoiceLines.AsNoTracking()
+            .Where(line => line.Product.SourceType == ProductSourceType.StoreOwned &&
+                line.SaleInvoice.PaymentStatus == InvoicePaymentStatus.Paid &&
+                db.FinancialTransactions.Any(tx => tx.SaleInvoiceId == line.SaleInvoiceId &&
+                    tx.Type == FinancialTransactionType.Income && tx.Status == FinancialTransactionStatus.Success &&
+                    tx.OccurredAt >= startUtc && tx.OccurredAt < endUtc))
+            .Select(line => new { line.SalePrice, line.Product.PurchasePrice }).ToListAsync(ct);
+        var storeRevenue = storeSales.Sum(x => x.SalePrice);
+        var storeCost = storeSales.Sum(x => x.PurchasePrice ?? 0m);
+
         var resaleRevenue = soldBuyoutRows.Sum(x => x.SalePrice);
         var resaleCost = soldBuyoutRows.Sum(x => x.PurchasePrice);
 
@@ -107,7 +118,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             resaleCost,
             resaleRevenue - resaleCost,
             soldBuyoutRows.Length,
-            series));
+            series, storeSales.Count, storeRevenue, storeCost, storeRevenue - storeCost));
     }
 
     public async Task<Result<PosRevenueReportDto>> GetPosRevenueAsync(ReportFilterRequest filter, CancellationToken ct)

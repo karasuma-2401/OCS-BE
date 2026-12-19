@@ -12,7 +12,7 @@ namespace OCS.Api.Controllers;
 [Route("api/inventory")]
 [Authorize(Roles = "Admin,Manager,Staff")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class InventoryController(InventoryService inventory) : ControllerBase
+public sealed class InventoryController(InventoryService inventory, IAuthorizationService authorization) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = PermissionCatalog.ProductsRead)]
@@ -26,7 +26,33 @@ public sealed class InventoryController(InventoryService inventory) : Controller
     [HttpGet("{id:guid}")]
     [Authorize(Policy = PermissionCatalog.ProductsRead)]
     public async Task<IActionResult> Detail(Guid id, CancellationToken ct) =>
-        (await inventory.DetailAsync(id, ct)).ToActionResult(this);
+        (await inventory.DetailAsync(id, ct, (await authorization.AuthorizeAsync(User, PermissionCatalog.StoreInventory)).Succeeded)).ToActionResult(this);
+
+    [HttpGet("store/options")]
+    [Authorize(Policy = PermissionCatalog.StoreInventory)]
+    public async Task<IActionResult> StoreOptions(CancellationToken ct) => Ok(await inventory.StoreOptionsAsync(ct));
+
+    [HttpGet("store/count")]
+    [Authorize(Policy = PermissionCatalog.StoreInventory)]
+    public async Task<IActionResult> StockCount(CancellationToken ct) => Ok(await inventory.StockCountAsync(ct));
+
+    [HttpPost("store")]
+    [Authorize(Policy = PermissionCatalog.StoreInventory)]
+    public async Task<IActionResult> Intake(StoreIntakeRequest request, CancellationToken ct)
+    {
+        if (Actor() is not Guid actor) return Unauthorized();
+        if (request.Offer && !(await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsOffer)).Succeeded)
+            return Forbid();
+        if (request.Items?.Any(x => x?.LocationId != null) == true &&
+            !(await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsLocation)).Succeeded)
+            return Forbid();
+        return (await inventory.IntakeAsync(actor, request, ct)).ToActionResult(this);
+    }
+
+    [HttpPost("{id:guid}/store-adjustment")]
+    [Authorize(Policy = PermissionCatalog.StoreInventory)]
+    public async Task<IActionResult> AdjustStore(Guid id, StoreAdjustmentRequest request, CancellationToken ct) =>
+        Actor() is Guid actor ? (await inventory.AdjustStoreAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpGet("locations")]
     [Authorize(Policy = PermissionCatalog.ProductsRead)]

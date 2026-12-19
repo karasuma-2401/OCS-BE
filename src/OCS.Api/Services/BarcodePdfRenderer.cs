@@ -58,7 +58,7 @@ public static class BarcodePdfRenderer
                 ("Độ mới:", $"{product.ConditionPercentage}%"),
                 ("Tỷ lệ hoa hồng:", product.AgreedCommissionRate.HasValue ? $"{product.AgreedCommissionRate.Value:0.##}%" : "Chưa có"),
                 ("Vị trí kho:", location ?? "Chưa xếp vị trí"),
-                ("Nguồn hàng:", product.SourceType == ProductSourceType.Consignment ? "Ký gửi" : "Thu mua"),
+                ("Nguồn hàng:", product.SourceLabel()),
                 ("Trạng thái:", GetStatusText(product.Status)),
                 ("Mô tả:", string.IsNullOrWhiteSpace(product.Description) ? "Không có mô tả" : product.Description)
             };

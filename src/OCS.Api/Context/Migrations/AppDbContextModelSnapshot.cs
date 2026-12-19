@@ -2155,8 +2155,8 @@ namespace OCS.Api.Context.Migrations
                         {
                             Id = new Guid("30000000-0000-0000-0000-000000000030"),
                             Code = "products.price.update",
-                            Description = "Cập nhật giá hàng mua đứt.",
-                            Name = "Đổi giá hàng mua đứt"
+                            Description = "Cập nhật giá hàng mua đứt hoặc hàng cửa hàng.",
+                            Name = "Đổi giá bán"
                         },
                         new
                         {
@@ -2255,6 +2255,13 @@ namespace OCS.Api.Context.Migrations
                             Code = "audit_logs.read",
                             Description = "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.",
                             Name = "Xem nhật ký quản trị"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000045"),
+                            Code = "products.store.manage",
+                            Description = "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.",
+                            Name = "Quản lý hàng cửa hàng"
                         });
                 });
 
@@ -2298,6 +2305,10 @@ namespace OCS.Api.Context.Migrations
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Color")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<int>("ConditionPercentage")
                         .HasColumnType("integer");
 
@@ -2310,6 +2321,9 @@ namespace OCS.Api.Context.Migrations
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid?>("IntakeRequestId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("InventoryVersion")
                         .IsConcurrencyToken()
@@ -2367,6 +2381,9 @@ namespace OCS.Api.Context.Migrations
 
                     b.HasIndex("CategoryId");
 
+                    b.HasIndex("IntakeRequestId")
+                        .IsUnique();
+
                     b.HasIndex("StorageLocationId");
 
                     b.HasIndex("ConsignmentContractId", "Status");
@@ -2383,7 +2400,7 @@ namespace OCS.Api.Context.Migrations
 
                             t.HasCheckConstraint("CK_Products_Prices", "\"ListedPrice\" >= 0\r\nAND (\r\n    \"PurchasePrice\" IS NULL\r\n    OR \"PurchasePrice\" >= 0\r\n)");
 
-                            t.HasCheckConstraint("CK_Products_Source", "(\r\n    \"SourceType\" = 'Consignment'\r\n    AND \"ConsignmentContractId\" IS NOT NULL\r\n    AND \"BuyoutId\" IS NULL\r\n    AND \"PurchasePrice\" IS NULL\r\n    AND \"AgreedCommissionRate\" IS NOT NULL\r\n    AND \"AgreedBrandTier\" IS NOT NULL\r\n)\r\nOR\r\n(\r\n    \"SourceType\" = 'Buyout'\r\n    AND \"ConsignmentContractId\" IS NULL\r\n    AND \"BuyoutId\" IS NOT NULL\r\n    AND \"PurchasePrice\" IS NOT NULL\r\n    AND \"AgreedCommissionRate\" IS NULL\r\n    AND \"AgreedBrandTier\" IS NULL\r\n)");
+                            t.HasCheckConstraint("CK_Products_Source", "(\r\n    \"SourceType\" = 'Consignment'\r\n    AND \"ConsignmentContractId\" IS NOT NULL\r\n    AND \"BuyoutId\" IS NULL\r\n    AND \"PurchasePrice\" IS NULL\r\n    AND \"AgreedCommissionRate\" IS NOT NULL\r\n    AND \"AgreedBrandTier\" IS NOT NULL\r\n)\r\nOR\r\n(\r\n    \"SourceType\" = 'Buyout'\r\n    AND \"ConsignmentContractId\" IS NULL\r\n    AND \"BuyoutId\" IS NOT NULL\r\n    AND \"PurchasePrice\" IS NOT NULL\r\n    AND \"AgreedCommissionRate\" IS NULL\r\n    AND \"AgreedBrandTier\" IS NULL\r\n)\r\nOR\r\n(\r\n    \"SourceType\" = 'StoreOwned'\r\n    AND \"ConsignmentContractId\" IS NULL\r\n    AND \"BuyoutId\" IS NULL\r\n    AND \"PurchasePrice\" IS NOT NULL\r\n    AND \"ListedPrice\" > 0\r\n    AND \"AgreedCommissionRate\" IS NULL\r\n    AND \"AgreedBrandTier\" IS NULL\r\n    AND \"AgreedListedPrice\" IS NULL\r\n)");
                         });
                 });
 
@@ -2693,6 +2710,41 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000013")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000045")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000016")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000025")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000027")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000028")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000030")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000045")
                         },
                         new
                         {

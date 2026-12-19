@@ -52,7 +52,7 @@ public sealed class AuditSaveChangesInterceptor(IAuditContext auditContext) : Sa
         [typeof(BuyoutProposalItem)] = [nameof(BuyoutProposalItem.BuyoutId), nameof(BuyoutProposalItem.InspectionId),
             nameof(BuyoutProposalItem.ListedPrice), nameof(BuyoutProposalItem.IsActive)],
         [typeof(Product)] = [nameof(Product.Barcode), nameof(Product.Name), nameof(Product.Size), nameof(Product.Description),
-            nameof(Product.ConditionPercentage), nameof(Product.BrandId), nameof(Product.CategoryId), nameof(Product.StorageLocationId),
+            nameof(Product.Color), nameof(Product.Material), nameof(Product.ConditionPercentage), nameof(Product.BrandId), nameof(Product.CategoryId), nameof(Product.StorageLocationId),
             nameof(Product.SourceType), nameof(Product.ConsignmentContractId), nameof(Product.BuyoutId), nameof(Product.ListedPrice),
             nameof(Product.PurchasePrice), nameof(Product.AgreedCommissionRate), nameof(Product.AgreedBrandTier), nameof(Product.Status),
             nameof(Product.ApprovalStatus), nameof(Product.AgreedListedPrice), nameof(Product.AgreementEvidence)],

@@ -31,7 +31,8 @@ public sealed record ReportOverviewDto(
     decimal BuyoutResaleCost,
     decimal BuyoutResaleProfit,
     int SoldBuyoutProductCount,
-    IReadOnlyList<OverviewSeriesPointDto> Series);
+    IReadOnlyList<OverviewSeriesPointDto> Series,
+    int StoreSoldCount, decimal StoreRevenue, decimal StoreCost, decimal StoreProfit);
 
 public sealed record OverviewSeriesPointDto(
     string BucketKey,

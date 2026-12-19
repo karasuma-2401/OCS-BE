@@ -14,6 +14,10 @@ namespace OCS.Api.IntegrationTests;
 public sealed class InventoryServiceTests
 {
     [Theory]
+    [InlineData(nameof(InventoryController.Intake), PermissionCatalog.StoreInventory)]
+    [InlineData(nameof(InventoryController.StoreOptions), PermissionCatalog.StoreInventory)]
+    [InlineData(nameof(InventoryController.StockCount), PermissionCatalog.StoreInventory)]
+    [InlineData(nameof(InventoryController.AdjustStore), PermissionCatalog.StoreInventory)]
     [InlineData(nameof(InventoryController.List), PermissionCatalog.ProductsRead)]
     [InlineData(nameof(InventoryController.Summary), PermissionCatalog.ProductsRead)]
     [InlineData(nameof(InventoryController.Detail), PermissionCatalog.ProductsRead)]
@@ -377,5 +381,96 @@ public sealed class InventoryServiceTests
         Assert.True(bulkOffer.IsSuccess);
         Assert.Equal(2, bulkOffer.Data!.SucceededCount);
         Assert.Empty(bulkOffer.Data.Failures);
+    }
+
+    [Fact]
+    public async Task StoreIntakeIsAtomicAndKeepsConsignmentTermsSeparate()
+    {
+        var (db, existing, service) = await SetupConsignment();
+        await using (db)
+        {
+            Assert.Contains(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Admin"));
+            Assert.Contains(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Manager"));
+            Assert.DoesNotContain(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Staff"));
+            var actor = Guid.NewGuid();
+            var item = new StoreIntakeItem("Áo", "M", existing.BrandId, existing.CategoryId, 95, 0, 120000, 2, null, "Đỏ", "Lụa", null, null);
+            var request = new StoreIntakeRequest(Guid.NewGuid(), false, [item]);
+            Assert.False((await service.IntakeAsync(actor, request with { Offer = true }, default)).IsSuccess);
+            Assert.False((await service.IntakeAsync(actor, request with { Items = [item, item with { PurchasePrice = null }] }, default)).IsSuccess);
+            Assert.False((await service.IntakeAsync(actor, request with { Items = [item with { Quantity = 101 }] }, default)).IsSuccess);
+            Assert.False((await service.IntakeAsync(actor, request with { Items = [item with { Images = [new() { ContentType = "image/png", Data = "AA==" }] }] }, default)).IsSuccess);
+            Assert.Single(await db.Products.ToListAsync());
+            Assert.False((await service.AdjustStoreAsync(existing.Id, actor, new(existing.InventoryVersion, "Lost", "test", null), default)).IsSuccess);
+            var batch = (await service.IntakeAsync(actor, request, default)).Data!;
+            Assert.Equal(2, batch.Select(x => x.Barcode).Distinct().Count());
+            Assert.False((await service.IntakeAsync(actor, request, default)).IsSuccess);
+            Assert.Empty(await db.FinancialTransactions.ToListAsync());
+            Assert.Equal(2, (await service.StockCountAsync(default)).Count);
+            var product = batch[0];
+            Assert.False((await service.OfferAsync(product.Id, actor, new(product.Version), default)).IsSuccess);
+            Assert.False((await service.AdjustStoreAsync(product.Id, actor, new(product.Version, "Cancel", " ", null), default)).IsSuccess);
+            var adjusted = (await service.AdjustStoreAsync(product.Id, actor, new(product.Version, "Cost", "Điều chỉnh", 50000), default)).Data!;
+            var hidden = (await service.DetailAsync(product.Id, default)).Data!;
+            Assert.Null(hidden.PurchasePrice);
+            Assert.DoesNotContain(hidden.History, e => e.Action == "Cost");
+            Assert.Equal(50000m, (await service.DetailAsync(product.Id, default, true)).Data!.PurchasePrice);
+            Assert.False((await service.AdjustStoreAsync(product.Id, actor, new(product.Version, "Cancel", "Sai", null), default)).IsSuccess);
+            Assert.True((await service.AdjustStoreAsync(product.Id, actor, new(adjusted.Version, "Damaged", "Rách", null), default)).IsSuccess);
+            Assert.Single(await service.StockCountAsync(default));
+            var moved = (await service.ChangeLocationAsync(batch[1].Id, actor, new(batch[1].Version, existing.StorageLocationId!.Value), default)).Data!;
+            Assert.True((await service.OfferAsync(moved.Id, actor, new(moved.Version), default)).IsSuccess);
+        }
+    }
+
+    [Fact]
+    public async Task StoreCashSaleFlowsToSeparateProfit()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await CheckStoreSale(db);
+    }
+
+    [PostgresFact]
+    public async Task StoreSaleWorksWithMigratedConstraints()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var db = database.Context();
+        await CheckStoreSale(db);
+    }
+
+    private static async Task CheckStoreSale(AppDbContext db)
+    {
+        var account = new Account { AccountType = AccountType.Internal, FullName = "Employee", PhoneNumber = "0900000002", Username = "store-test" };
+        var employee = new EmployeeProfile { Id = account.Id, Account = account, JobTitle = "Manager", HiredOn = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var brand = new Brand { Name = "Test" };
+        var category = new Category { Name = "Category" };
+        var shelf = new StorageLocation { Code = "A1", Name = "Shelf" };
+        db.AddRange(account, employee, brand, category, shelf);
+        await db.SaveChangesAsync();
+        var service = new InventoryService(db);
+        var item = new StoreIntakeItem("Áo", "M", brand.Id, category.Id, 90, 50000, 110000, 1, shelf.Id, "Đỏ", "Lụa", null, null);
+        var product = Assert.Single((await service.IntakeAsync(account.Id, new(Guid.NewGuid(), true, [item]), default)).Data!);
+        Assert.Equal("StoreOwned", product.SourceType);
+        Assert.Null(product.SourceReference);
+        Assert.Equal("OnSale", product.Status);
+        Assert.True((await service.ChangePriceAsync(product.Id, account.Id, new(product.Version, 120000, "Giá mới"), default)).IsSuccess);
+        db.ChangeTracker.Clear();
+        var pos = new PosService(db);
+        Assert.True((await pos.LookupPosProductAsync(product.Barcode)).Data!.CanAddToCart);
+        var checkout = await pos.CheckoutCashAsync(account.Id, new([product.Id], 120000));
+        Assert.True(checkout.IsSuccess, checkout.Error?.ToString());
+        var sold = await db.Products.SingleAsync(x => x.Id == product.Id);
+        Assert.Equal(ProductStatus.Sold, sold.Status);
+        Assert.Null(sold.AgreedCommissionRate);
+        Assert.False((await service.AdjustStoreAsync(product.Id, account.Id, new(sold.InventoryVersion, "Cost", "Sai", 0), default)).IsSuccess);
+        Assert.False((await service.AdjustStoreAsync(product.Id, account.Id, new(sold.InventoryVersion, "Lost", "Sai", null), default)).IsSuccess);
+        var report = (await new ReportService(db, TimeProvider.System).GetOverviewAsync(new(), default)).Data!;
+        Assert.Equal(1, report.StoreSoldCount);
+        Assert.Equal(120000, report.PosRevenue);
+        Assert.Equal(120000, report.StoreRevenue);
+        Assert.Equal(50000, report.StoreCost);
+        Assert.Equal(70000, report.StoreProfit);
+        Assert.Equal(0, report.BuyoutResaleProfit);
+        Assert.Equal(0, report.CompletedCommission);
     }
 }

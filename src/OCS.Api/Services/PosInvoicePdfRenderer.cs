@@ -43,7 +43,7 @@ public static class PosInvoicePdfRenderer
         double y = 25;
 
         // 1. Tiêu đề cửa hàng
-        graphics.DrawString("CỬA HÀNG THỜI TRANG KÝ GỬI OCS", titleFont, XBrushes.Black, new XRect(margin, y, width, 20), XStringFormats.TopCenter);
+        graphics.DrawString("CỬA HÀNG THỜI TRANG OCS", titleFont, XBrushes.Black, new XRect(margin, y, width, 20), XStringFormats.TopCenter);
         y += 22;
         graphics.DrawString("HÓA ĐƠN BÁN LẺ", boldFont, XBrushes.Black, new XRect(margin, y, width, 16), XStringFormats.TopCenter);
         y += 20;
@@ -129,7 +129,7 @@ public static class PosInvoicePdfRenderer
         graphics.DrawLine(dashPen, margin, y, margin + width, y);
         y += 12;
 
-        graphics.DrawString("* CHÍNH SÁCH: Hàng ký gửi đã qua sử dụng, KHÔNG ĐỔI TRẢ dưới mọi hình thức.", smallItalic, XBrushes.Black, new XRect(margin, y, width, 14), XStringFormats.TopCenter);
+        graphics.DrawString("* CHÍNH SÁCH: Hàng đã qua sử dụng, KHÔNG ĐỔI TRẢ dưới mọi hình thức.", smallItalic, XBrushes.Black, new XRect(margin, y, width, 14), XStringFormats.TopCenter);
         y += 15;
         graphics.DrawString("Quý khách vui lòng kiểm tra kỹ sản phẩm trước khi thanh toán và rời quầy.", smallItalic, XBrushes.Black, new XRect(margin, y, width, 14), XStringFormats.TopCenter);
         y += 18;

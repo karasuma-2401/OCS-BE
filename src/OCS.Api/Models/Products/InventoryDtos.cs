@@ -14,7 +14,7 @@ public sealed record InventoryEventDto(string Action, string? PreviousValue, str
 public sealed record InventoryProductDto(Guid Id, string Barcode, string Name, string Size,
     string? Description, int ConditionPercentage, string Brand, string Category, decimal ListedPrice,
     string SourceType, string? SourceReference, string Status, string ApprovalStatus, Guid Version,
-    InventoryLocationDto? Location, string? CoverImageUrl);
+    InventoryLocationDto? Location, string? CoverImageUrl, string? Color = null, string? Material = null);
 public sealed record InventoryDetailDto(InventoryProductDto Product, string? AgreementEvidence,
     decimal? AgreedListedPrice, IReadOnlyList<InventoryImageDto> Images, IReadOnlyList<InventoryEventDto> History,
     decimal? PurchasePrice);
@@ -25,10 +25,18 @@ public sealed record InventoryVersionRequest(Guid ExpectedVersion);
 public sealed record InventoryLocationRequest(Guid ExpectedVersion, Guid LocationId);
 public sealed record InventoryPriceRequest(Guid ExpectedVersion, decimal Price, string? Reason);
 public sealed record InventoryInfoRequest(Guid ExpectedVersion, string? Name, string? Size,
-    string? Description, int ConditionPercentage);
+    string? Description, int ConditionPercentage, string? Color = null, string? Material = null);
 public sealed record CreateInventoryLocationRequest(string? Code, string? Name);
 public sealed record BulkInventoryItemVersion(Guid Id, Guid ExpectedVersion);
 public sealed record BulkInventoryLocationRequest(IReadOnlyList<BulkInventoryItemVersion> Items, Guid LocationId);
 public sealed record BulkInventoryOfferRequest(IReadOnlyList<BulkInventoryItemVersion> Items);
 public sealed record BulkInventoryFailureDto(Guid Id, string Message);
 public sealed record BulkInventoryResultDto(int SucceededCount, IReadOnlyList<BulkInventoryFailureDto> Failures);
+
+public sealed record StoreIntakeRequest(Guid RequestId, bool Offer, IReadOnlyList<StoreIntakeItem> Items);
+public sealed record StoreIntakeItem(string Name, string Size, Guid BrandId, Guid CategoryId,
+    int? ConditionPercentage, decimal? PurchasePrice, decimal? ListedPrice, int Quantity,
+    Guid? LocationId, string? Color, string? Material, string? Description,
+    IReadOnlyList<Contracts.ContractImageRequest>? Images);
+public sealed record StoreAdjustmentRequest(Guid ExpectedVersion, string Action, string Reason, decimal? PurchasePrice);
+public sealed record StockCountItem(Guid Id, string Barcode, string Name, string? Location);

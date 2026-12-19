@@ -18,6 +18,7 @@ public static class PermissionCatalog
     public const string AppointmentsStaffRead = "appointments.staff.read";
     public const string AppointmentsStaffUpdate = "appointments.staff.update";
     public const string AppointmentsStaffReception = "appointments.staff.reception";
+    public const string StoreInventory = "products.store.manage";
     public const string ProductsCreate = "products.create";
     public const string ProductsRead = "products.read";
     public const string ProductsApprove = "products.approve";
@@ -86,7 +87,7 @@ public static class PermissionCatalog
         new(ProductsOffer, "Đưa sản phẩm lên bán", "Đưa sản phẩm đủ điều kiện lên bán, không cần duyệt kho.", 27),
         new(ProductsLocation, "Chuyển vị trí sản phẩm", "Cập nhật vị trí lưu kho.", 28),
         new(ProductsLocationsManage, "Quản lý vị trí kho", "Tạo vị trí lưu kho.", 29),
-        new(ProductsPrice, "Đổi giá hàng mua đứt", "Cập nhật giá hàng mua đứt.", 30),
+        new(ProductsPrice, "Đổi giá bán", "Cập nhật giá hàng mua đứt hoặc hàng cửa hàng.", 30),
         new(CustomersUpdate, "Cập nhật hồ sơ khách", "Cập nhật thông tin liên hệ và nhận tiền của khách.", 31),
         new(ExpiryRead, "Xem hàng hết hạn", "Xem phiếu xử lý hàng ký gửi hết hạn.", 32),
         new(ExpiryReturn, "Giao trả hàng hết hạn", "Xác nhận bàn giao hàng cho người ký gửi.", 33),
@@ -100,7 +101,8 @@ public static class PermissionCatalog
         new(ReportsRead, "Xem báo cáo tài chính", "Xem KPI, báo cáo doanh thu POS, hoa hồng ký gửi, lợi nhuận thu mua và xuất CSV.", 41),
         new(SettingsRead, "Xem cấu hình hệ thống", "Xem các tham số vận hành của cửa hàng.", 42),
         new(SettingsUpdate, "Sửa cấu hình hệ thống", "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.", 43),
-        new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44)
+        new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44),
+        new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.", 45)
     ];
 
     public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
@@ -119,12 +121,12 @@ public static class PermissionCatalog
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultRolePermissions =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
-            ["Admin"] = RequiredAdminCodes.ToArray(),
+            ["Admin"] = [.. RequiredAdminCodes, StoreInventory, ScreenInventory, ProductsRead, ProductsOffer, ProductsLocation, ProductsPrice],
             ["Manager"] =
             [
                 WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AccountsCreate, AccountsRead, AccountsUpdate, AccountsStatus,
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
-                ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
+                StoreInventory, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
                 IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage, ReportsRead
             ],

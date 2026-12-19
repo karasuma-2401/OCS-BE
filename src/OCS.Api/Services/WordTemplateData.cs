@@ -67,7 +67,7 @@ public static class WordTemplateData
             ["product.commission"] = product.AgreedCommissionRate?.ToString("0.##", Vietnamese) + (product.AgreedCommissionRate.HasValue ? "%" : ""),
             ["product.description"] = product.Description,
             ["product.location"] = location,
-            ["product.source"] = product.SourceType == ProductSourceType.Consignment ? "Ký gửi" : "Thu mua",
+            ["product.source"] = product.SourceLabel(),
             ["product.status"] = product.Status switch
             {
                 ProductStatus.PendingProcessing => "Chờ xử lý",
