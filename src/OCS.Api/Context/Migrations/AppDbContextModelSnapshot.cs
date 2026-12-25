@@ -574,6 +574,10 @@ namespace OCS.Api.Context.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
+                    b.Property<string>("Material")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2262,6 +2266,13 @@ namespace OCS.Api.Context.Migrations
                             Code = "products.store.manage",
                             Description = "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.",
                             Name = "Quản lý hàng cửa hàng"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000046"),
+                            Code = "catalogs.manage",
+                            Description = "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.",
+                            Name = "Quản lý danh mục"
                         });
                 });
 
@@ -2454,6 +2465,60 @@ namespace OCS.Api.Context.Migrations
 
                             t.HasCheckConstraint("CK_ProductImages_Url", "length(btrim(\"Url\")) > 0");
                         });
+                });
+
+            modelBuilder.Entity("OCS.Api.Entities.ProductMaterial", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("ProductMaterials", (string)null);
+                });
+
+            modelBuilder.Entity("OCS.Api.Entities.ProductSize", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("ProductSizes", (string)null);
                 });
 
             modelBuilder.Entity("OCS.Api.Entities.ProductStatusHistory", b =>
@@ -2649,6 +2714,11 @@ namespace OCS.Api.Context.Migrations
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000046")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000045")
                         },
                         new
@@ -2740,6 +2810,11 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000013")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000046")
                         },
                         new
                         {
@@ -2910,6 +2985,11 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000013")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000046")
                         },
                         new
                         {

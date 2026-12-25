@@ -71,6 +71,7 @@ public sealed record ContractProductRequest
 {
     [Required, MaxLength(200)] public string Name { get; init; } = string.Empty;
     [Required, MaxLength(30)] public string Size { get; init; } = string.Empty;
+    [MaxLength(100)] public string? Material { get; init; }
     [MaxLength(2000)] public string? Description { get; init; }
     [MaxLength(100)] public string? Barcode { get; init; }
     [Range(0, 100)] public int ConditionPercentage { get; init; }

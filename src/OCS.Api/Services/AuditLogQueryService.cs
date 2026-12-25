@@ -49,6 +49,8 @@ public sealed class AuditLogQueryService(AppDbContext db)
         nameof(ExpiryProcessingItem),
         nameof(Brand),
         nameof(Category),
+        nameof(ProductSize),
+        nameof(ProductMaterial),
         nameof(StorageLocation),
         nameof(CustomerProfile)
     ];
