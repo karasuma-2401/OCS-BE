@@ -26,19 +26,15 @@ public sealed class ContractTemplateTests
             OrganizationName = "CỬA HÀNG OLD CLOTHES STORE (OCS)",
             HeaderText = "Đầu trang web",
             FooterText = "Chân trang web",
-            DefaultTerms = "Điều khoản mặc định web",
-            DefaultTermDays = 45,
-            DefaultExpiryHandling = "Donate"
+            DefaultTerms = "Điều khoản mặc định web"
         };
-        var preview = service.Preview(request);
+        var preview = await service.PreviewAsync(request, default);
         Assert.True(preview.IsSuccess);
         var saved = await service.UpdateAsync(request, Guid.NewGuid(), default);
         Assert.True(saved.IsSuccess);
         var fetched = await service.GetAsync(default);
         Assert.Equal("HỢP ĐỒNG DỊCH VỤ KÝ GỬI THỜI TRANG", fetched.Title);
         Assert.Equal("CỬA HÀNG OLD CLOTHES STORE (OCS)", fetched.OrganizationName);
-        Assert.Equal(45, fetched.DefaultTermDays);
-        Assert.Equal("Donate", fetched.DefaultExpiryHandling);
         Assert.Equal("Điều khoản mặc định web", fetched.DefaultTerms);
     }
 
@@ -57,7 +53,7 @@ public sealed class ContractTemplateTests
         var initial = await service.GetAsync(default);
         Assert.Equal(Guid.Empty, initial.Version);
         var request = new UpdateContractTemplateRequest { Title = "Hợp đồng mẫu", OrganizationName = "Cửa hàng", HeaderText = "Đầu trang", FooterText = "Cuối trang", DefaultTerms = "Điều khoản ví dụ", Version = initial.Version };
-        var preview = service.Preview(request);
+        var preview = await service.PreviewAsync(request, default);
         Assert.True(preview.IsSuccess);
         Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(preview.Data!, 0, 5));
         Assert.Empty(db.ContractTemplates);
@@ -231,10 +227,11 @@ public sealed class ContractTemplateTests
     [Theory]
     [InlineData("right", "header", "header", "beforeTerms", "storeFirst", "Times New Roman")]
     [InlineData("center", "title", "signature", "afterTerms", "customerFirst", "Arial")]
-    public void EveryLayoutPositionRendersOnA4(string national, string number, string date, string products, string signature, string font)
+    public async Task EveryLayoutPositionRendersOnA4(string national, string number, string date, string products, string signature, string font)
     {
         var layout = new ContractLayout { NationalHeader = national, NumberPosition = number, DatePosition = date, ProductsPosition = products, SignatureOrder = signature, FontFamily = font, TextAlign = "left" };
-        var preview = new ContractTemplateService(null!).Preview(TemplateRequest("Mẫu", layout));
+        await using var db = InMemoryDb();
+        var preview = await new ContractTemplateService(db).PreviewAsync(TemplateRequest("Mẫu", layout), default);
         Assert.True(preview.IsSuccess);
         using var document = PdfReader.Open(new MemoryStream(preview.Data!), PdfDocumentOpenMode.Import);
         Assert.Equal(595, document.Pages[0].Width.Point, 0);

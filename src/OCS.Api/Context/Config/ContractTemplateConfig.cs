@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using OCS.Api.Entities;
+using OCS.Api.Services;
 
 namespace OCS.Api.Context.Config;
 
@@ -19,7 +20,7 @@ public sealed class ContractTemplateConfig : IEntityTypeConfiguration<ContractTe
         builder.Property(x => x.OrganizationName).HasMaxLength(200).IsRequired();
         builder.Property(x => x.HeaderText).HasMaxLength(1000).IsRequired();
         builder.Property(x => x.FooterText).HasMaxLength(1000).IsRequired();
-        builder.Property(x => x.DefaultTerms).HasMaxLength(6000).IsRequired();
+        builder.Property(x => x.DefaultTerms).HasMaxLength(ContractTermsFormatter.MaxPersistedTermsLength).IsRequired();
         builder.Property(x => x.FieldMappingsJson).IsRequired();
         builder.Property(x => x.Version).IsConcurrencyToken();
     }

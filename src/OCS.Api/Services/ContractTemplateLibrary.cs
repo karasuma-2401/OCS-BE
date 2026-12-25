@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Common;
 using OCS.Api.Context;
 using OCS.Api.Entities;
 using OCS.Api.Models.Contracts;
@@ -37,16 +38,33 @@ public static class ContractTemplateLibrary
     public static async Task<ContractTemplate> ActiveAsync(AppDbContext db, CancellationToken cancellationToken) =>
         await db.ContractTemplates.AsNoTracking().OrderByDescending(x => x.IsActive).ThenBy(x => x.Id).FirstOrDefaultAsync(cancellationToken) ?? Standard();
 
+    public static async Task<IReadOnlyList<ContractField>> FieldsAsync(AppDbContext db, CancellationToken cancellationToken) =>
+        await db.ContractFields.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);
+
     public static ContractLayout Layout(ContractTemplate template) => ContractLayout.Parse(template.LayoutJson) ?? new ContractLayout();
 
+    /// <summary>Tài liệu của mẫu với thông tin cửa hàng đã điền, để khách xem và ký.</summary>
+    public static ContractNode ForSigning(ContractTemplate template, IReadOnlyList<ContractField> fields) =>
+        ContractContent.Fill(ContractContent.Of(template, fields), fields.ToDictionary(field => field.Key, field => (string?)field.Value, StringComparer.Ordinal));
+
     /// <summary>Chụp mẫu vào hợp đồng để sửa hoặc đổi mẫu sau này không ảnh hưởng bản đã ký.</summary>
-    public static void Snapshot(ConsignmentContract contract, ContractTemplate template)
+    public static Result<string> Snapshot(ConsignmentContract contract, ContractTemplate template, IReadOnlyList<ContractField> fields, string? note = null)
     {
+        var content = ContractContent.Fill(ForSigning(template, fields), new Dictionary<string, string?> { [ContractFieldCatalog.Note] = note?.Trim() });
+        var values = ContractFieldCatalog.Values(contract, contract.EmployeeNameSnapshot, contract.EmployeeTitleSnapshot, contract.EmployeePhoneSnapshot, []);
+        var written = template.ContentJson is null ? template.DefaultTerms : ContractContent.TermsText(content, values.GetValueOrDefault);
+        var terms = ContractTermsFormatter.BuildEffectiveTerms(written, contract.EarlyWithdrawalFeeRate ?? 0);
+        if (!terms.IsSuccess) return terms;
+        // Chỉ thay phần điều khoản khi nội dung khác với tài liệu, để giữ nguyên cách trình bày đã soạn.
+        if (template.ContentJson is null || terms.Data != written) content = ContractContent.WithTerms(content, terms.Data!);
+        contract.TermsSnapshot = terms.Data;
+        contract.TemplateContentSnapshot = ContractContent.ToJson(content);
         contract.TemplateTitleSnapshot = template.Title;
         contract.OrganizationNameSnapshot = template.OrganizationName;
         contract.HeaderTextSnapshot = template.HeaderText;
         contract.FooterTextSnapshot = template.FooterText;
         contract.TemplateLayoutSnapshot = Layout(template).ToJson();
+        return terms;
     }
 
     /// <summary>Dựng lại mẫu từ bản chụp trong hợp đồng, không lấy từ mẫu đang áp dụng.</summary>
@@ -62,9 +80,14 @@ public static class ContractTemplateLibrary
             HeaderText = First(contract.HeaderTextSnapshot, saved("headerText")),
             FooterText = First(contract.FooterTextSnapshot, saved("footerText")),
             DefaultTerms = First(contract.TermsSnapshot, document?.Terms),
-            LayoutJson = contract.TemplateLayoutSnapshot
+            LayoutJson = contract.TemplateLayoutSnapshot,
+            ContentJson = contract.TemplateContentSnapshot
         };
     }
+
+    /// <summary>Tài liệu đã ký của hợp đồng; hợp đồng cũ được dựng lại từ nội dung đã chụp.</summary>
+    public static ContractNode Document(ContractTemplate template) =>
+        ContractContent.Parse(template.ContentJson) ?? ContractContent.FromLegacy(template, [], template.DefaultTerms);
 
     private static string First(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "";
 

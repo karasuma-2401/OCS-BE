@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
-using OCS.Api.Consts;
 using OCS.Api.Entities;
 using OCS.Api.Models.Contracts;
 using PdfSharp.Drawing;
@@ -10,19 +8,37 @@ using PdfSharp.Pdf;
 
 namespace OCS.Api.Services;
 
-/// <summary>Vẽ hợp đồng theo cách trình bày đã lưu trong mẫu, cùng bố cục với bản in trên web.</summary>
+/// <summary>Vẽ tài liệu hợp đồng lên khổ A4, cùng kích thước và khoảng cách với trang soạn mẫu trên web (contractDocument.css).</summary>
 internal sealed class ContractPdfDocument : IDisposable
 {
-    private readonly record struct Run(string Text, bool Bold = false, bool Italic = false, bool Underline = false);
+    private readonly record struct Run(string Text, double Size, bool Bold = false, bool Italic = false, bool Underline = false);
     private sealed record Word(IReadOnlyList<Run> Parts, double Width, double SpaceBefore);
-    private sealed record TextLine(IReadOnlyList<Word> Words, double Width, bool EndsParagraph);
+    private sealed record TextLine(IReadOnlyList<Word> Words, double Width, double Size, bool EndsParagraph);
+    /// <summary>Phần không tách trang. Không có Draw là khoảng trắng; Room là chỗ tối thiểu phải còn để bắt đầu trên trang hiện tại.</summary>
+    private sealed record Item(double Height, Action<double, double>? Draw = null, double Room = 0);
     private enum Align { Left, Center, Right, Justify }
 
-    private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
-    private static readonly string[] Numerals = ["I", "II", "III", "IV"];
+    private const double TableLineSpacing = 1.1;
+    private const double SignatureHeight = 80;
+    /// <summary>Đoạn văn cao dưới tỷ lệ này của trang thì in trọn trên một trang.</summary>
+    private const double KeepShare = 0.4;
+    private static readonly Dictionary<string, (string Heading, double Share, Align Align)> Columns = new(StringComparer.Ordinal)
+    {
+        ["index"] = ("STT", 0.075, Align.Center),
+        ["name"] = ("Tên hàng hóa", 0.355, Align.Left),
+        ["barcode"] = ("Mã hàng", 0.15, Align.Left),
+        ["category"] = ("Danh mục", 0.15, Align.Left),
+        ["size"] = ("Kích cỡ", 0.1, Align.Center),
+        ["material"] = ("Chất liệu", 0.12, Align.Left),
+        ["condition"] = ("Độ mới", 0.09, Align.Center),
+        ["price"] = ("Giá niêm yết (đồng)", 0.145, Align.Right),
+        ["commission"] = ("Hoa hồng", 0.09, Align.Center),
+        ["payout"] = ("Bên B dự kiến nhận (đồng)", 0.145, Align.Right)
+    };
 
     private readonly PdfDocument pdf = new();
     private readonly ContractLayout layout;
+    private readonly IReadOnlyDictionary<string, string?> values;
     private readonly Dictionary<(double, bool, bool), XFont> fonts = [];
     private readonly double left;
     private readonly double width;
@@ -31,9 +47,10 @@ internal sealed class ContractPdfDocument : IDisposable
     private XGraphics graphics = null!;
     private double y;
 
-    private ContractPdfDocument(ContractLayout layout)
+    private ContractPdfDocument(ContractLayout layout, IReadOnlyDictionary<string, string?> values)
     {
         this.layout = layout;
+        this.values = values;
         left = Mm(layout.MarginLeft);
         top = Mm(layout.MarginTop);
         width = Mm(210 - layout.MarginLeft - layout.MarginRight);
@@ -48,299 +65,367 @@ internal sealed class ContractPdfDocument : IDisposable
     }
 
     public static byte[] Render(ConsignmentContract contract, string employeeName, string employeeTitle, string employeePhone,
-        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview, ContractTemplate template)
+        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview, ContractTemplate template, byte[]? employeeSignature = null)
     {
-        using var document = new ContractPdfDocument(ContractTemplateLibrary.Layout(template));
+        var content = ContractContent.Parse(template.ContentJson) ?? ContractContent.FromLegacy(template, [], terms);
+        var values = ContractFieldCatalog.Values(contract, employeeName, employeeTitle, employeePhone, [.. products.Select(item => item.Product)]);
+        using var document = new ContractPdfDocument(ContractTemplateLibrary.Layout(template), values);
         document.pdf.Info.Title = $"Hợp đồng {contract.ContractNumber}";
-        document.Compose(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template);
+        document.Blocks(content.Children, products, contract.CustomerNameSnapshot, employeeName, signature, employeeSignature);
         document.graphics.Dispose();
-        document.NumberPages();
+        document.Margins(preview ? "Bản xem trước, chưa lưu hợp đồng" : signature is null ? "Bản dự thảo, chưa phê duyệt" : null);
         using var output = new MemoryStream();
         document.pdf.Save(output, false);
         return output.ToArray();
     }
 
-    private void Compose(ConsignmentContract contract, string employeeName, string employeeTitle, string employeePhone,
-        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview, ContractTemplate template)
+    // ---------- Khối ----------
+
+    private void Blocks(IReadOnlyList<ContractNode> content, IReadOnlyList<(Product Product, string Brand, string Category)> products,
+        string? customerName, string employeeName, byte[]? signature, byte[]? employeeSignature)
     {
-        var size = layout.FontSize;
-        var signed = contract.SignedAt.ToOffset(TimeSpan.FromHours(7));
-        var date = $"ngày {signed:dd} tháng {signed:MM} năm {signed:yyyy}";
-        var placeAndDate = string.IsNullOrWhiteSpace(layout.Place) ? char.ToUpper(date[0], Vietnamese) + date[1..] : $"{layout.Place}, {date}";
-        var number = $"Số: {contract.ContractNumber}";
-
-        Header(template.OrganizationName, number, placeAndDate);
-        Space(size * 0.9);
-        Text(template.Title.ToUpper(Vietnamese), size + 1, Align.Center, bold: true);
-        if (layout.NumberPosition == "title") Text(number, size, Align.Center);
-        var notice = preview ? "Bản xem trước, chưa lưu hợp đồng" : signature is null ? "Bản dự thảo, chưa phê duyệt" : null;
-        if (notice is not null) Text($"({notice})", size - 1, Align.Center, italic: true);
-        Space(layout.ParagraphSpacing);
-
-        foreach (var line in Lines(layout.LegalBasis)) Body([new Run(line, Italic: true)]);
-        Body([new Run($"Hôm nay, {date}{(string.IsNullOrWhiteSpace(layout.OrganizationAddress) ? "" : $", tại {layout.OrganizationAddress}")}, chúng tôi gồm:")]);
-
-        Party("BÊN A (BÊN NHẬN KÝ GỬI)", template.OrganizationName,
-        [
-            ("Địa chỉ", layout.OrganizationAddress), ("Điện thoại", layout.OrganizationPhone), ("Mã số thuế", layout.OrganizationTaxCode),
-            ("Đại diện", employeeName), ("Chức vụ", employeeTitle), ("Điện thoại người đại diện", employeePhone)
-        ]);
-        Party("BÊN B (BÊN KÝ GỬI)", contract.CustomerNameSnapshot,
-        [
-            ("Số CCCD/giấy tờ", contract.CustomerIdentitySnapshot), ("Địa chỉ", contract.CustomerAddressSnapshot),
-            ("Điện thoại", contract.CustomerPhoneSnapshot), ("Email", contract.CustomerEmailSnapshot),
-            ("Tài khoản nhận tiền", string.IsNullOrWhiteSpace(contract.BankAccountNumberSnapshot) ? null
-                : Join($"{contract.BankAccountNumberSnapshot} ({contract.BankCodeSnapshot})", contract.BankAccountHolderSnapshot))
-        ]);
-        foreach (var line in Lines(template.HeaderText)) Body([new Run(line)]);
-
-        var sections = new List<(string Title, Action Draw)>
+        var nodes = content.SelectMany(node => node.Type == ContractContent.Terms ? node.Children : [node]).ToList();
+        var texts = nodes.Select(node => node.Type is "paragraph" or "heading" or "bulletList" or "orderedList" ? Text(node, width, inCell: false) : null).ToList();
+        KeepWithNext(nodes, texts);
+        for (var index = 0; index < nodes.Count; index++)
         {
-            ("THỜI HẠN VÀ XỬ LÝ KHI HẾT HẠN", () =>
+            var node = nodes[index];
+            switch (node.Type)
             {
-                Body([new Run($"Thời hạn hợp đồng: từ ngày {signed:dd/MM/yyyy} đến hết ngày {contract.EndsAt.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy}.")]);
-                Body([new Run($"Sản phẩm chưa bán khi hết hạn: {(contract.ExpiryHandling == ExpiryHandling.Return ? "trả lại cho Bên B" : "quyên góp từ thiện theo chính sách của Bên A")}.")]);
-            }),
-            ("ĐIỀU KHOẢN THỎA THUẬN", () => Terms(string.IsNullOrWhiteSpace(terms) ? "Chưa có nội dung điều khoản." : terms))
+                case ContractContent.Products: Products(node, products); break;
+                case ContractContent.Signature: Signatures(node, customerName, employeeName, signature, employeeSignature); break;
+                case "pageBreak": if (y > top) NewPage(); break;
+                // Địa danh, ngày ký đặt ngay trên chữ ký thì sang trang cùng phần chữ ký.
+                case "table": Table(node, index + 1 < nodes.Count && nodes[index + 1].Type == ContractContent.Signature ? SignatureRoom : 0); break;
+                default: Flow(texts[index]!); break;
+            }
+        }
+    }
+
+    /// <summary>Đề mục và dòng in đậm đứng riêng không nằm trơ ở cuối trang mà đi cùng khối ngay sau. Giữ khớp với pageBreaks.ts ở frontend.</summary>
+    private void KeepWithNext(List<ContractNode> nodes, List<List<Item>?> texts)
+    {
+        double next = 0, nextAlone = 0;
+        for (var index = nodes.Count - 1; index >= 0; index--)
+        {
+            double alone, room;
+            if (texts[index] is { } items)
+            {
+                var first = items.FindIndex(item => item.Draw is not null);
+                if (first < 0) continue;
+                var before = items.Take(first).Sum(item => item.Height);
+                var total = items.Sum(item => item.Height);
+                alone = before + Math.Max(items[first].Height, items[first].Room);
+                var isHeading = nodes[index].Type == "heading";
+                room = isHeading ? total + next : nodes[index].Type == "paragraph" && IsBold(Runs(nodes[index], layout.FontSize, false)) ? total + nextAlone : alone;
+                if (room > bottom - top) room = alone;
+                items[first] = items[first] with { Room = room - before };
+            }
+            else alone = room = nodes[index].Type switch
+            {
+                ContractContent.Products => ProductsRoom,
+                ContractContent.Signature => SignatureRoom,
+                "table" => layout.FontSize * 1.15 * TableLineSpacing * 2,
+                _ => 0
+            };
+            (next, nextAlone) = (room, alone);
+        }
+    }
+
+    private static bool IsBold(List<Run> runs) => runs.Any(run => run.Bold) && runs.All(run => run.Bold || string.IsNullOrWhiteSpace(run.Text));
+
+    private void Flow(IEnumerable<Item> items)
+    {
+        foreach (var item in items)
+        {
+            if (item.Draw is not null)
+            {
+                if (y > top && y + Math.Max(item.Height, item.Room) > bottom) NewPage();
+                item.Draw(left, y);
+            }
+            // Khoảng trắng rơi vào đầu trang thì bỏ.
+            else if (y <= top) continue;
+            y += item.Height;
+        }
+    }
+
+    private List<Item> Text(ContractNode node, double maxWidth, bool inCell, int depth = 0)
+    {
+        if (node.Type is not ("bulletList" or "orderedList")) return Paragraph(node, maxWidth, inCell, "");
+        var items = new List<Item>();
+        var shift = depth == 0 ? 0 : layout.FontSize * 1.6;
+        var number = (int)(node.Num("start") ?? 1);
+        foreach (var entry in node.Children)
+        {
+            var marker = node.Type == "bulletList" ? "- " : depth % 2 == 1 ? $"{(char)('a' + (number++ - 1) % 26)}. " : $"{number++}. ";
+            foreach (var child in entry.Children)
+            {
+                var isText = child.Type is "paragraph" or "heading";
+                items.AddRange(isText ? Paragraph(child, maxWidth - shift, inCell, marker, isListItem: true) : Text(child, maxWidth - shift, inCell, depth + 1));
+                if (isText) marker = "";
+            }
+        }
+        return shift == 0 ? items : [.. items.Select(item => item.Draw is Action<double, double> draw ? item with { Draw = (x, lineY) => draw(x + shift, lineY) } : item)];
+    }
+
+    private List<Item> Paragraph(ContractNode node, double maxWidth, bool inCell, string marker, bool isListItem = false)
+    {
+        var level = node.Type == "heading" ? (int)(node.Num("level") ?? 1) : 0;
+        if (node.Flag("hideEmpty") && node.Children.Any(child => child.Type == "field") && node.Children.All(child => child.Type != "field" || Value(child).Length == 0)) return [];
+        var size = layout.FontSize + (level == 1 ? 1d : 0);
+        var runs = Runs(node, size, level > 0);
+        if (marker.Length > 0) runs.Insert(0, new Run(marker, size, level > 0));
+        var align = node.Str("textAlign") switch
+        {
+            "center" => Align.Center,
+            "right" => Align.Right,
+            "justify" => Align.Justify,
+            "left" => Align.Left,
+            _ => level == 1 ? Align.Center : level > 0 || inCell || layout.TextAlign != "justify" ? Align.Left : Align.Justify
         };
-        sections.Insert(layout.ProductsPosition == "afterTerms" ? 2 : 0, ("DANH MỤC HÀNG HÓA KÝ GỬI", () => Products(products)));
-        for (var index = 0; index < sections.Count; index++)
+        var indent = (node.Flag("indent") || isListItem && !inCell && marker.Length > 0) && align is Align.Left or Align.Justify ? Mm(layout.FirstLineIndent) : 0;
+        var items = TextItems(runs, size, maxWidth, align, inCell ? TableLineSpacing : layout.LineSpacing, indent);
+        if (!inCell)
         {
-            Ensure(LineHeight(size) * 4);
-            Space(layout.ParagraphSpacing / 2);
-            Body([new Run($"{Numerals[index]}. {sections[index].Title}", Bold: true)], indent: false);
-            sections[index].Draw();
+            // Đoạn văn ngắn không cắt đôi giữa hai trang.
+            var height = items.Sum(item => item.Height);
+            items[0] = items[0] with { Room = height <= (bottom - top) * KeepShare ? height : items[0].Height * 2 };
+            if (level > 0) items.Insert(0, new Item(level == 1 ? size * 0.9 : layout.ParagraphSpacing / 2));
         }
-        foreach (var line in Lines(template.FooterText)) Body([new Run(line)]);
-        Signatures(contract.CustomerNameSnapshot, employeeName, signature, placeAndDate);
+        if (node.Str("rule") is "text" or "short")
+        {
+            var length = Math.Min(maxWidth, Wrap(runs, size, maxWidth, 0).Max(line => line.Width)) * (node.Str("rule") == "short" ? 0.4 : 1);
+            var offset = align switch { Align.Center => (maxWidth - length) / 2, Align.Right => maxWidth - length, _ => 0 };
+            items.Add(new Item(8, (x, lineY) => graphics.DrawLine(new XPen(XColors.Black, 0.75), x + offset, lineY + 2, x + offset + length, lineY + 2)));
+        }
+        items.Add(new Item(node.Num("spacing") ?? (inCell ? 0 : layout.ParagraphSpacing)));
+        return items;
     }
 
-    private void Header(string organization, string number, string placeAndDate)
-    {
-        // Cỡ chữ Quốc hiệu nhỏ hơn Tiêu ngữ một bậc theo thể thức.
-        var small = Math.Min(13, layout.FontSize - 1) - (layout.FontFamily == "Arial" ? 1 : 0);
-        void National(double x, double columnWidth)
-        {
-            Text("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", small, Align.Center, bold: true, x: x, columnWidth: columnWidth, spacing: 1);
-            Text("Độc lập - Tự do - Hạnh phúc", small + 1, Align.Center, bold: true, x: x, columnWidth: columnWidth, spacing: 1);
-            Rule(x + columnWidth / 2, Measure("Độc lập - Tự do - Hạnh phúc", small + 1, true));
-        }
-        void Organization(double x, double columnWidth)
-        {
-            if (string.IsNullOrWhiteSpace(organization)) return;
-            Text(organization.ToUpper(Vietnamese), small, Align.Center, bold: true, x: x, columnWidth: columnWidth, spacing: 1);
-            Rule(x + columnWidth / 2, Math.Min(columnWidth, Measure(organization.ToUpper(Vietnamese), small, true)) * 0.4);
-        }
+    private string Value(ContractNode field) => (field.Str("value") ?? values.GetValueOrDefault(field.Str("key") ?? "") ?? "").Trim();
 
-        if (layout.NationalHeader == "center")
-        {
-            National(left, width);
-            Space(6);
-            Organization(left, width);
-            if (layout.NumberPosition == "header") Text(number, layout.FontSize, Align.Center);
-            if (layout.DatePosition == "header") Text(placeAndDate, layout.FontSize, Align.Right, italic: true);
-            return;
-        }
-        var start = y;
-        var leftWidth = width * 0.4;
-        Organization(left, leftWidth - 6);
-        if (layout.NumberPosition == "header") Text(number, layout.FontSize, Align.Center, x: left, columnWidth: leftWidth - 6);
-        var leftEnd = y;
-        y = start;
-        National(left + leftWidth, width - leftWidth);
-        if (layout.DatePosition == "header") Text(placeAndDate, layout.FontSize, Align.Center, italic: true, x: left + leftWidth, columnWidth: width - leftWidth);
-        y = Math.Max(y, leftEnd);
-    }
-
-    private void Party(string label, string? name, IReadOnlyList<(string Label, string? Value)> details)
+    private List<Run> Runs(ContractNode node, double size, bool bold)
     {
-        Ensure(LineHeight(layout.FontSize) * 3);
-        Body([new Run($"{label}: ", Bold: true), new Run(string.IsNullOrWhiteSpace(name) ? "Chưa cung cấp" : name.Trim(), Bold: true)], indent: false, spacing: 2);
-        foreach (var (detail, value) in details)
-            if (!string.IsNullOrWhiteSpace(value)) Body([new Run($"{detail}: {value.Trim()}")], indent: false, spacing: 2);
-        Space(layout.ParagraphSpacing / 2);
-    }
-
-    private void Terms(string terms)
-    {
-        var root = ContractRichTextTerms.Parse(terms);
-        if (root is null)
+        var runs = new List<Run>();
+        foreach (var child in node.Children)
         {
-            foreach (var line in Lines(ContractRichTextTerms.ToPlainText(terms))) Body([new Run(line)]);
-            return;
-        }
-        static void Collect(XNode node, Run style, List<Run> runs)
-        {
-            if (node is XText text) { runs.Add(style with { Text = text.Value }); return; }
-            if (node is not XElement element) return;
-            var tag = element.Name.LocalName;
-            if (tag == "br") { runs.Add(new Run("\n")); return; }
-            var inner = style with { Bold = style.Bold || tag == "strong", Italic = style.Italic || tag == "em", Underline = style.Underline || tag == "u" };
-            foreach (var child in element.Nodes()) Collect(child, inner, runs);
-        }
-        foreach (var node in root.Nodes())
-        {
-            var list = node is XElement { Name.LocalName: "ul" or "ol" } element ? element : null;
-            var number = 1;
-            foreach (var item in list is null ? [node] : list.Elements("li").Cast<XNode>())
+            var text = child.Type switch { "text" => child.Text ?? "", "field" => Value(child), "hardBreak" => "\n", _ => "" };
+            if (child.Type == "field")
             {
-                var runs = new List<Run>();
-                if (list is not null) runs.Add(new Run(list.Name.LocalName == "ol" ? $"{number++}. " : "- "));
-                Collect(item, default, runs);
-                // Giữ tiêu đề điều cùng trang với đoạn ngay sau nó.
-                if (runs.Count > 0 && runs.All(run => run.Bold || string.IsNullOrWhiteSpace(run.Text))) Ensure(LineHeight(layout.FontSize) * 3);
-                if (runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))) Body(runs);
+                if (text.Length == 0) text = ContractContent.Blank;
+                else if (child.Flag("upper")) text = text.ToUpper(CultureInfo.GetCultureInfo("vi-VN"));
+                else if (runs.Count == 0) text = char.ToUpper(text[0], CultureInfo.GetCultureInfo("vi-VN")) + text[1..];
             }
+            bool Has(string mark) => child.Marks?.Any(item => item.Type == mark) == true;
+            runs.Add(new Run(text, child.Marks?.Select(mark => mark.FontSize).FirstOrDefault(value => value is not null) ?? size, bold || Has("bold"), Has("italic"), Has("underline")));
         }
+        return runs;
     }
 
-    private void Products(IReadOnlyList<(Product Product, string Brand, string Category)> products)
-    {
-        if (products.Count == 0) { Body([new Run("Chưa có sản phẩm.")]); return; }
-        var size = layout.FontSize - 2;
-        var lineHeight = LineHeight(size, 1.1);
-        double[] shares = [0.075, 0.355, 0.1, 0.09, 0.145, 0.09, 0.145];
-        var columns = shares.Select(share => share * width).ToArray();
-        Align[] aligns = [Align.Center, Align.Left, Align.Center, Align.Center, Align.Right, Align.Center, Align.Right];
-        string[] headings = ["STT", "Tên hàng hóa", "Kích cỡ", "Độ mới", "Giá niêm yết (đồng)", "Hoa hồng", "Bên B dự kiến nhận (đồng)"];
-        var pen = new XPen(XColors.Black, 0.5);
-
-        void Row(string[] values, Align[] rowAligns, bool bold, bool isHeader = false)
+    private List<Item> TextItems(IReadOnlyList<Run> runs, double size, double maxWidth, Align align, double spacing, double indent = 0) =>
+        [.. Wrap(runs, size, maxWidth, indent).Select((line, index) =>
         {
-            var cells = values.Select((value, column) => value.Split('\n')
-                .SelectMany(line => Wrap([new Run(line, bold)], size, columns[column] - 8, 0)).ToList()).ToArray();
-            var count = cells.Max(cell => cell.Count);
-            for (var offset = 0; offset < count;)
+            var shift = index == 0 ? indent : 0;
+            return new Item(line.Size * 1.15 * spacing, (x, lineY) => DrawLine(line, x + shift, lineY, maxWidth - shift, align));
+        })];
+
+    // ---------- Bảng ----------
+
+    private void Table(ContractNode node, double room)
+    {
+        var rows = node.Children;
+        var count = rows.Max(row => row.Children.Count);
+        var border = !(node.Attrs?.TryGetValue("border", out var value) == true && value.ValueKind == System.Text.Json.JsonValueKind.False);
+        var shares = ContractContent.Widths(node) is { } widths && widths.Length == count ? widths : [.. Enumerable.Repeat(1d, count)];
+        var columns = shares.Select(share => share / shares.Sum() * width).ToArray();
+        var headers = rows.TakeWhile(row => row.Children.All(cell => cell.Type == "tableHeader")).Count();
+        if (headers == rows.Count) headers = 0;
+        var cells = rows.Select(row => row.Children.Select((cell, column) => cell.Children.SelectMany(child => Text(child, CellWidth(columns, column, border), inCell: true)).ToList()).ToList()).ToList();
+        double Height(List<List<Item>> row) => row.Select(cell => cell.Sum(item => item.Height)).DefaultIfEmpty(0).Max() + (border ? 6 : 0);
+        void Headers() { foreach (var row in cells.Take(headers)) Row(row, columns, border, null); }
+        for (var index = 0; index < cells.Count; index++)
+        {
+            // Dòng tiêu đề đi cùng dòng nội dung đầu tiên.
+            var keep = index < headers ? cells.Skip(index + 1).Take(headers - index).Sum(Height) : index == cells.Count - 1 ? room : 0;
+            Row(cells[index], columns, border, index < headers || headers == 0 ? null : Headers, room: keep);
+        }
+        Space(layout.ParagraphSpacing);
+    }
+
+    private static double CellWidth(double[] columns, int column, bool border) => columns[column] - (border ? 8 : column < columns.Length - 1 ? 6 : 0);
+
+    /// <summary>Vẽ một dòng bảng; dòng vừa một trang thì không cắt đôi, dòng quá dài mới tách sang trang sau.</summary>
+    private void Row(IReadOnlyList<List<Item>> cells, double[] columns, bool border, Action? repeat, bool middle = false, double room = 0)
+    {
+        var padding = border ? 3d : 0;
+        var next = new int[cells.Count];
+        var fresh = y <= top;
+        var pageHeight = bottom - top;
+        void Continue()
+        {
+            NewPage();
+            repeat?.Invoke();
+            fresh = true;
+        }
+        while (true)
+        {
+            var rest = cells.Select((cell, column) => cell.Skip(next[column]).Sum(item => item.Height)).DefaultIfEmpty(0).Max() + padding * 2;
+            var available = bottom - y;
+            if (!fresh && rest + room > available && rest + room < pageHeight * 0.9) { Continue(); continue; }
+            var taken = cells.Select((cell, column) =>
             {
-                var available = (int)((bottom - y - 6) / lineHeight);
-                // Dòng vừa một trang thì không cắt đôi; dòng quá dài mới tách sang trang sau.
-                var fitsOnePage = (count + 4) * lineHeight < bottom - top;
-                if (available < 1 || (fitsOnePage && available < count - offset))
+                double used = 0;
+                return cell.Skip(next[column]).TakeWhile(item => (used += item.Height) <= available - padding * 2 + 0.01).Count();
+            }).ToArray();
+            var ends = cells.Select((cell, column) => next[column] + taken[column] >= cell.Count).All(done => done);
+            if (!ends && taken.All(number => number == 0))
+            {
+                if (!fresh) { Continue(); continue; }
+                taken = [.. cells.Select((cell, column) => Math.Min(1, cell.Count - next[column]))];
+            }
+            var parts = cells.Select((cell, column) => cell.Skip(next[column]).Take(taken[column]).ToList()).ToList();
+            var content = parts.Select(part => part.Sum(item => item.Height)).DefaultIfEmpty(0).Max();
+            var x = left;
+            for (var column = 0; column < columns.Length; column++)
+            {
+                if (border) graphics.DrawRectangle(new XPen(XColors.Black, 0.5), x, y, columns[column], content + padding * 2);
+                if (column < parts.Count)
                 {
-                    NewPage();
-                    if (!isHeader) Row(headings, [.. headings.Select(_ => Align.Center)], true, true);
-                    continue;
-                }
-                var part = Math.Min(available, count - offset);
-                var height = part * lineHeight + 6;
-                var x = left;
-                for (var column = 0; column < columns.Length; column++)
-                {
-                    graphics.DrawRectangle(pen, x, y, columns[column], height);
-                    var lines = cells[column].Skip(offset).Take(part).ToList();
-                    var lineY = y + 3 + (isHeader ? (part - lines.Count) * lineHeight / 2 : 0);
-                    foreach (var line in lines)
+                    var lineY = y + padding + (middle ? (content - parts[column].Sum(item => item.Height)) / 2 : 0);
+                    foreach (var item in parts[column])
                     {
-                        DrawLine(line, size, x + 4, lineY, columns[column] - 8, rowAligns[column]);
-                        lineY += lineHeight;
+                        item.Draw?.Invoke(x + (border ? 4 : 0), lineY);
+                        lineY += item.Height;
                     }
-                    x += columns[column];
+                    next[column] += taken[column];
                 }
-                y += height;
-                offset += part;
+                x += columns[column];
             }
+            y += content + padding * 2;
+            if (cells.Select((cell, column) => next[column] >= cell.Count).All(done => done)) return;
+            Continue();
         }
+    }
 
-        Ensure(lineHeight * 6);
-        Row(headings, [.. headings.Select(_ => Align.Center)], true, true);
-        decimal listed = 0, received = 0;
+    /// <summary>Đủ chỗ cho dòng tiêu đề và sản phẩm đầu tiên.</summary>
+    private double ProductsRoom => (layout.FontSize - 2) * 1.15 * TableLineSpacing * 6 + 12;
+
+    private void Products(ContractNode node, IReadOnlyList<(Product Product, string Brand, string Category)> products)
+    {
+        if (products.Count == 0) { Flow([.. TextItems([new Run("Chưa có sản phẩm.", layout.FontSize)], layout.FontSize, width, Align.Left, layout.LineSpacing, Mm(layout.FirstLineIndent)), new Item(layout.ParagraphSpacing)]); return; }
+        double size = layout.FontSize - 2;
+        var keys = ContractContent.ColumnsOf(node);
+        var total = keys.Sum(key => Columns[key].Share);
+        var columns = keys.Select(key => Columns[key].Share / total * width).ToArray();
+        List<Item> Cell(string? text, int column, bool bold, Align align) => string.IsNullOrWhiteSpace(text) ? []
+            : TextItems([new Run(text, size, bold)], size, columns[column] - 8, align, TableLineSpacing);
+        void Headings() => Row([.. keys.Select((key, column) => Cell(Columns[key].Heading, column, true, Align.Center))], columns, true, null, middle: true);
+
+        if (y > top && y + ProductsRoom > bottom) NewPage();
+        Headings();
         for (var index = 0; index < products.Count; index++)
         {
             var (product, brand, category) = products[index];
-            var price = product.AgreedListedPrice ?? product.ListedPrice;
             var rate = product.AgreedCommissionRate ?? 0;
-            var payout = price * (1 - rate / 100);
-            listed += price;
-            received += payout;
-            string?[] details = [product.Name, $"Mã: {product.Barcode}", Join(category, brand), string.IsNullOrWhiteSpace(product.Description) ? null : $"Mô tả: {product.Description.Trim()}"];
-            Row([(index + 1).ToString(CultureInfo.InvariantCulture), string.Join("\n", details.Where(value => !string.IsNullOrWhiteSpace(value))), product.Size,
-                $"{product.ConditionPercentage}%", Money(price), $"{rate:0.##}%", Money(payout)], aligns, false);
+            string Name() => string.Join("\n", new[]
+            {
+                product.Name,
+                keys.Contains("barcode") ? null : $"Mã: {product.Barcode}",
+                Join(keys.Contains("category") ? null : category, brand),
+                string.IsNullOrWhiteSpace(product.Description) ? null : $"Mô tả: {product.Description.Trim()}"
+            }.Where(value => !string.IsNullOrWhiteSpace(value)));
+            Row([.. keys.Select((key, column) => Cell(key switch
+            {
+                "index" => (index + 1).ToString(CultureInfo.InvariantCulture),
+                "name" => Name(),
+                "barcode" => product.Barcode,
+                "category" => category,
+                "size" => product.Size,
+                "material" => product.Material,
+                "condition" => $"{product.ConditionPercentage}%",
+                "price" => ContractFieldCatalog.Money(ContractFieldCatalog.Listed(product)),
+                "commission" => string.Create(CultureInfo.InvariantCulture, $"{rate:0.##}%"),
+                _ => ContractFieldCatalog.Money(ContractFieldCatalog.Payout(product))
+            }, column, false, Columns[key].Align))], columns, true, Headings);
         }
-        Row(["", $"Tổng cộng: {products.Count} sản phẩm", "", "", Money(listed), "", Money(received)], aligns, true);
+        Row([.. keys.Select((key, column) => Cell(key switch
+        {
+            "name" => $"Tổng cộng: {products.Count} sản phẩm",
+            "price" => values["listedTotal"],
+            "payout" => values["payoutTotal"],
+            _ => null
+        }, column, true, Columns[key].Align))], columns, true, Headings);
         Space(layout.ParagraphSpacing);
     }
 
-    private void Signatures(string? customerName, string employeeName, byte[]? signature, string placeAndDate)
+    // ---------- Chữ ký ----------
+
+    private double SignatureRoom => layout.FontSize * 1.15 * layout.LineSpacing * 5 + SignatureHeight;
+
+    private void Signatures(ContractNode node, string? customerName, string employeeName, byte[]? signature, byte[]? employeeSignature)
     {
-        const double imageHeight = 80;
-        var size = layout.FontSize;
-        Ensure(LineHeight(size) * 6 + imageHeight);
-        Space(size);
+        if (y > top && y + SignatureRoom > bottom) NewPage();
+        double size = layout.FontSize;
+        Space(size / 2);
         var column = width / 2;
-        if (layout.DatePosition == "signature")
-        {
-            // Địa danh dài hơn nửa trang thì canh phải trên cả dòng để không bị ngắt.
-            if (Measure(placeAndDate, size, false, true) > column) Text(placeAndDate, size, Align.Right, italic: true);
-            else Text(placeAndDate, size, Align.Center, italic: true, x: left + column, columnWidth: column);
-        }
         var start = y;
-        var storeFirst = layout.SignatureOrder == "storeFirst";
-        void Side(bool store, double x)
+        var storeFirst = node.Str("order") != "customerFirst";
+        void Line(string text, double lineSize, double x, bool bold = false, bool italic = false)
+        {
+            foreach (var item in TextItems([new Run(text, lineSize, bold, italic)], lineSize, column, Align.Center, layout.LineSpacing))
+            {
+                item.Draw!(x, y);
+                y += item.Height;
+            }
+        }
+        double Side(bool store, double x)
         {
             y = start;
-            Text(store ? "ĐẠI DIỆN BÊN A" : "ĐẠI DIỆN BÊN B", size, Align.Center, bold: true, x: x, columnWidth: column);
-            Text("(Ký, ghi rõ họ tên)", size - 1, Align.Center, italic: true, x: x, columnWidth: column);
-            if (!store && signature is not null)
+            Line(ContractContent.SignatureTitle(node, store), size, x, bold: true);
+            Line("(Ký, ghi rõ họ tên)", size - 1, x, italic: true);
+            if ((store ? employeeSignature : signature) is { } written)
             {
-                using var stream = new MemoryStream(signature);
+                using var stream = new MemoryStream(written);
                 using var image = XImage.FromStream(stream);
-                var scale = Math.Min((column - 30) / image.PixelWidth, (imageHeight - 8) / image.PixelHeight);
+                var scale = Math.Min((column - 30) / image.PixelWidth, (SignatureHeight - 8) / image.PixelHeight);
                 graphics.DrawImage(image, x + (column - image.PixelWidth * scale) / 2, y + 4, image.PixelWidth * scale, image.PixelHeight * scale);
             }
-            y += imageHeight;
-            Text((store ? employeeName : customerName) ?? "", size, Align.Center, bold: true, x: x, columnWidth: column);
+            y += SignatureHeight;
+            Line((store ? employeeName : customerName) ?? "", size, x, bold: true);
+            return y;
         }
-        Side(storeFirst, left);
-        Side(!storeFirst, left + column);
+        y = Math.Max(Side(storeFirst, left), Side(!storeFirst, left + column));
+        Space(layout.ParagraphSpacing);
     }
 
-    private void NumberPages()
+    /// <summary>Số trang từ trang thứ hai và ghi chú bản chưa ký, nằm trong lề trên.</summary>
+    private void Margins(string? notice)
     {
-        if (!layout.ShowPageNumbers) return;
-        // Trang đầu không hiện số trang.
-        for (var index = 1; index < pdf.PageCount; index++)
+        for (var index = 0; index < pdf.PageCount; index++)
         {
             using var page = XGraphics.FromPdfPage(pdf.Pages[index]);
-            page.DrawString((index + 1).ToString(CultureInfo.InvariantCulture), Font(layout.FontSize, false, false), XBrushes.Black,
-                new XRect(left, top / 2 - layout.FontSize / 2, width, layout.FontSize), XStringFormats.TopCenter);
+            if (layout.ShowPageNumbers && index > 0)
+                page.DrawString((index + 1).ToString(CultureInfo.InvariantCulture), Font(layout.FontSize, false, false), XBrushes.Black,
+                    new XRect(left, top / 2 - layout.FontSize / 2, width, layout.FontSize), XStringFormats.TopCenter);
+            if (notice is not null)
+                page.DrawString($"({notice})", Font(9, false, true), XBrushes.Gray, new XRect(left, top / 2 - 5, width, 10), XStringFormats.TopRight);
         }
     }
 
-    private void Body(IReadOnlyList<Run> runs, bool indent = true, double? spacing = null)
-    {
-        var size = layout.FontSize;
-        var align = layout.TextAlign == "justify" ? Align.Justify : Align.Left;
-        var firstIndent = indent ? Mm(layout.FirstLineIndent) : 0;
-        var first = true;
-        foreach (var line in Wrap(runs, size, width, firstIndent))
-        {
-            Ensure(LineHeight(size));
-            var shift = first ? firstIndent : 0;
-            DrawLine(line, size, left + shift, y, width - shift, align);
-            y += LineHeight(size);
-            first = false;
-        }
-        Space(spacing ?? layout.ParagraphSpacing);
-    }
-
-    private void Text(string text, double size, Align align, bool bold = false, bool italic = false, double? x = null, double? columnWidth = null, double? spacing = null)
-    {
-        foreach (var line in Wrap([new Run(text, bold, italic)], size, columnWidth ?? width, 0))
-        {
-            DrawLine(line, size, x ?? left, y, columnWidth ?? width, align);
-            y += LineHeight(size, spacing);
-        }
-    }
+    // ---------- Chữ ----------
 
     private List<TextLine> Wrap(IReadOnlyList<Run> runs, double size, double maxWidth, double firstIndent)
     {
         var lines = new List<TextLine>();
         var words = new List<Word>();
         double lineWidth = 0, pendingSpace = 0;
+        // Khoảng trắng đầu đoạn được giữ để canh chữ; khoảng trắng ở chỗ tự xuống dòng thì bỏ.
+        var keepSpace = true;
         double Limit() => maxWidth - (lines.Count == 0 ? firstIndent : 0);
         void Flush(bool ends)
         {
-            lines.Add(new TextLine(words, lineWidth, ends));
+            lines.Add(new TextLine(words, lineWidth, words.Count == 0 ? size : Math.Max(size, words.Max(word => word.Parts.Max(part => part.Size))), ends));
+            keepSpace = ends;
             words = [];
             lineWidth = 0;
             pendingSpace = 0;
@@ -348,23 +433,23 @@ internal sealed class ContractPdfDocument : IDisposable
         void Add(List<Run> parts)
         {
             if (parts.Count == 0) return;
-            var wordWidth = parts.Sum(part => Measure(part.Text, size, part.Bold, part.Italic));
-            if (words.Count > 0 && lineWidth + pendingSpace + wordWidth > Limit()) Flush(false);
+            var wordWidth = parts.Sum(Measure);
+            if (words.Count > 0 && lineWidth + pendingSpace + wordWidth > Limit() + 0.01) Flush(false);
             while (wordWidth > Limit() && parts.Count == 1 && parts[0].Text.Length > 1)
             {
                 // Từ dài hơn cả dòng (đường dẫn, mã) được cắt theo ký tự.
                 var part = parts[0];
                 var length = part.Text.Length - 1;
-                while (length > 1 && Measure(part.Text[..length], size, part.Bold, part.Italic) > Limit()) length--;
+                while (length > 1 && Measure(part with { Text = part.Text[..length] }) > Limit()) length--;
                 if (char.IsHighSurrogate(part.Text[length - 1]) && length > 1) length--;
                 var head = part with { Text = part.Text[..length] };
-                words.Add(new Word([head], Measure(head.Text, size, part.Bold, part.Italic), 0));
+                words.Add(new Word([head], Measure(head), 0));
                 lineWidth = words[^1].Width;
                 Flush(false);
                 parts = [part with { Text = part.Text[length..] }];
-                wordWidth = Measure(parts[0].Text, size, part.Bold, part.Italic);
+                wordWidth = Measure(parts[0]);
             }
-            var space = words.Count == 0 ? 0 : pendingSpace;
+            var space = words.Count == 0 && !keepSpace ? 0 : pendingSpace;
             words.Add(new Word(parts, wordWidth, space));
             lineWidth += space + wordWidth;
             pendingSpace = 0;
@@ -376,7 +461,7 @@ internal sealed class ContractPdfDocument : IDisposable
             foreach (Match match in Regex.Matches((run.Text ?? "").Normalize(NormalizationForm.FormC).Replace("\r", ""), @"\n|[^\S\n]+|\S+"))
             {
                 if (match.Value == "\n") { Add(current); current = []; Flush(true); }
-                else if (string.IsNullOrWhiteSpace(match.Value)) { Add(current); current = []; pendingSpace = Measure(" ", size, run.Bold, run.Italic); }
+                else if (string.IsNullOrWhiteSpace(match.Value)) { Add(current); current = []; pendingSpace += Measure(run with { Text = " " }) * match.Value.Replace("\t", "    ", StringComparison.Ordinal).Length; }
                 else current.Add(run with { Text = match.Value });
             }
         }
@@ -385,34 +470,30 @@ internal sealed class ContractPdfDocument : IDisposable
         return lines;
     }
 
-    private void DrawLine(TextLine line, double size, double x, double lineY, double lineWidth, Align align)
+    private void DrawLine(TextLine line, double x, double lineY, double lineWidth, Align align)
     {
         var extra = align == Align.Justify && !line.EndsParagraph && line.Words.Count > 1 ? Math.Max(0, lineWidth - line.Width) / (line.Words.Count - 1) : 0;
         x += align switch { Align.Center => (lineWidth - line.Width) / 2, Align.Right => lineWidth - line.Width, _ => 0 };
+        // Chữ khác cỡ trên cùng dòng đứng chung một đường chân chữ.
+        var baseline = lineY + Ascent(line.Size);
         for (var index = 0; index < line.Words.Count; index++)
         {
             var word = line.Words[index];
             x += word.SpaceBefore + (index > 0 ? extra : 0);
             foreach (var part in word.Parts)
             {
-                var font = Font(size, part.Bold, part.Italic);
-                var partWidth = Measure(part.Text, size, part.Bold, part.Italic);
-                graphics.DrawString(part.Text, font, XBrushes.Black, new XPoint(x, lineY), XStringFormats.TopLeft);
-                if (part.Underline) graphics.DrawLine(new XPen(XColors.Black, 0.6), x, lineY + size * 1.1, x + partWidth, lineY + size * 1.1);
+                var partWidth = Measure(part);
+                graphics.DrawString(part.Text, Font(part.Size, part.Bold, part.Italic), XBrushes.Black, new XPoint(x, baseline), XStringFormats.Default);
+                if (part.Underline) graphics.DrawLine(new XPen(XColors.Black, 0.6), x, baseline + part.Size * 0.2, x + partWidth, baseline + part.Size * 0.2);
                 x += partWidth;
             }
         }
     }
 
-    private void Rule(double center, double length)
+    private double Ascent(double size)
     {
-        graphics.DrawLine(new XPen(XColors.Black, 0.75), center - length / 2, y + 2, center + length / 2, y + 2);
-        y += 8;
-    }
-
-    private void Ensure(double height)
-    {
-        if (y + height > bottom) NewPage();
+        var family = Font(size, false, false).FontFamily;
+        return size * family.GetCellAscent(XFontStyleEx.Regular) / family.GetEmHeight(XFontStyleEx.Regular);
     }
 
     private void Space(double height) => y += height;
@@ -433,16 +514,9 @@ internal sealed class ContractPdfDocument : IDisposable
         return fonts[(size, bold, italic)] = new XFont(layout.FontFamily, size, style);
     }
 
-    private double Measure(string text, double size, bool bold, bool italic = false) => graphics.MeasureString(text, Font(size, bold, italic)).Width;
-
-    private double LineHeight(double size, double? spacing = null) => size * 1.15 * (spacing ?? layout.LineSpacing);
+    private double Measure(Run run) => graphics.MeasureString(run.Text, Font(run.Size, run.Bold, run.Italic)).Width;
 
     private static double Mm(double value) => value * 72 / 25.4;
 
-    private static string Money(decimal value) => decimal.Round(value).ToString("N0", Vietnamese);
-
     private static string Join(params string?[] values) => string.Join(" - ", values.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!.Trim()));
-
-    private static IEnumerable<string> Lines(string? text) =>
-        (text ?? "").Replace("\r", "").Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0);
 }

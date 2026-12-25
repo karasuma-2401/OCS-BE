@@ -54,8 +54,8 @@ public sealed class ContractService(AppDbContext db) : IContractService
             return Result.Failure<PreparedContract>(ApplicationError.Forbidden("CONTRACT.EMPLOYEE_REQUIRED", "Tài khoản chưa có hồ sơ nhân viên."));
         var employeeAccount = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == employeeId, cancellationToken);
         var template = await ContractTemplateLibrary.ActiveAsync(db, cancellationToken);
-        var templateVersion = template.Version;
-        if (request.TemplateVersion.HasValue && request.TemplateVersion.Value != templateVersion)
+        var fields = await ContractTemplateLibrary.FieldsAsync(db, cancellationToken);
+        if (request.TemplateVersion.HasValue && request.TemplateVersion.Value != ContractContent.SigningVersion(template, ContractContent.Of(template, fields), fields))
             return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT_TEMPLATE.CHANGED", "Mẫu hợp đồng đã được cập nhật. Hãy tải lại mẫu và kiểm tra điều khoản trước khi tiếp tục."));
         if (!string.IsNullOrWhiteSpace(request.Terms))
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_TERMS", "Điều khoản được quản lý trong mẫu hợp đồng và không được sửa khi lập hợp đồng."));
@@ -103,16 +103,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_CUSTOMER", "Chọn một lịch hẹn hoặc một hồ sơ khách đến trực tiếp."));
 
         await using var draftTransaction = preview ? null : await ContractDraftLock.AcquireAsync(db, numberId, cancellationToken);
-        var termsRequest = await db.ContractTermsRequests.SingleOrDefaultAsync(x => x.DraftKey == numberId &&
-            (x.Status == "Pending" || x.Status == "Approved"), cancellationToken);
-        if (termsRequest?.Status == "Pending")
-            return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.TERMS_PENDING", "Yêu cầu điều chỉnh điều khoản đang chờ quản lý xử lý."));
-        if (termsRequest?.Status == "Approved" && (request.TermsRequestId != termsRequest.Id || termsRequest.RequestedBy != employeeId) ||
-            request.TermsRequestId.HasValue && (termsRequest is null || request.TermsRequestId != termsRequest.Id))
-            return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.TERMS_CHANGED", "Hãy tải lại yêu cầu điều khoản đã được quản lý xử lý."));
-        if (termsRequest?.Status == "Approved" && termsRequest.ApprovedTemplate is null)
-            return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.TERMS_INVALID", "Mẫu điều khoản riêng không hợp lệ. Hãy liên hệ quản lý."));
-
         if (guest is null && request.SaveCustomer)
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CUSTOMER.INVALID_DATA", "Chỉ lưu hồ sơ mới cho khách vãng lai."));
 
@@ -146,9 +136,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
         else if (request.CustomerDetails is not null)
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CUSTOMER.INVALID_DATA", "Thông tin bổ sung chỉ dùng cho khách đã có hồ sơ."));
 
-        if (termsRequest is not null && termsRequest.CustomerPhone != guest!.PhoneNumber?.Trim())
-            return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.TERMS_CUSTOMER_CHANGED", "Khách hàng đã thay đổi. Hãy hủy yêu cầu điều khoản cũ và gửi yêu cầu mới."));
-
         var bankFields = new[] { guest!.BankCode, guest.BankAccountNumber, guest.BankAccountHolderName };
         if (guest.Email?.Length > 254 || guest.IdentityNumber?.Length > 20 || guest.Address?.Length > 500 ||
             guest.BankCode?.Length > 50 || guest.BankAccountNumber?.Length > 50 || guest.BankAccountHolderName?.Length > 200 ||
@@ -166,6 +153,9 @@ public sealed class ContractService(AppDbContext db) : IContractService
             if (signatureBytes.Length > 512 * 1024 || !ContractPdfRenderer.IsValidSignature(signatureBytes, signature.ContentType))
                 return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_SIGNATURE", "Ảnh chữ ký không hợp lệ hoặc vượt quá giới hạn."));
         }
+        byte[]? employeeSignature = null;
+        if (request.EmployeeSignature is { } employeeImage && (employeeSignature = ContractPdfRenderer.ReadSignature(employeeImage)) is null)
+            return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_SIGNATURE", "Chữ ký nhân viên phải là ảnh PNG hoặc JPEG không quá 512 KB."));
         if (!preview && signatureBytes is null)
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.SIGNATURE_REQUIRED", "Khách cần ký xác nhận trước khi lưu hợp đồng."));
 
@@ -220,11 +210,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
             decodedImages.Add(files.ToArray());
         }
 
-        var approvedTemplate = termsRequest?.ApprovedTemplate;
-        var terms = approvedTemplate is null ? (string.IsNullOrWhiteSpace(template.DefaultTerms) ? null : template.DefaultTerms) : ExtractTermsFromWord(approvedTemplate);
-        if (approvedTemplate is not null && string.IsNullOrWhiteSpace(terms))
-            return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.TERMS_INVALID", "Không thể đọc điều khoản đã duyệt."));
-
         // Số cố định theo lịch hẹn hoặc mã yêu cầu, kết hợp unique index để chặn yêu cầu lặp.
         var contractNumber = $"HD-{numberId:N}";
         if (await db.ConsignmentContracts.AnyAsync(x => x.ContractNumber == contractNumber, cancellationToken))
@@ -259,15 +244,13 @@ public sealed class ContractService(AppDbContext db) : IContractService
         }
         var earlyWithdrawalFeeRate = systemConfig.EarlyWithdrawalFeeRate;
         contract.EarlyWithdrawalFeeRate = earlyWithdrawalFeeRate;
-        var termsResult = ContractTermsFormatter.BuildEffectiveTerms(terms, earlyWithdrawalFeeRate, approvedTemplate is not null);
-        if (!termsResult.IsSuccess)
-            return Result.Failure<PreparedContract>(termsResult.Error!);
-        terms = termsResult.Data!;
-        contract.TermsSnapshot = terms;
-        ContractTemplateLibrary.Snapshot(contract, template);
         contract.EmployeeNameSnapshot = employeeAccount?.FullName;
         contract.EmployeeTitleSnapshot = employee.JobTitle;
         contract.EmployeePhoneSnapshot = employeeAccount?.PhoneNumber;
+        var termsResult = ContractTemplateLibrary.Snapshot(contract, template, fields);
+        if (!termsResult.IsSuccess)
+            return Result.Failure<PreparedContract>(termsResult.Error!);
+        var terms = termsResult.Data;
 
         if (request.SaveCustomer)
         {
@@ -353,10 +336,10 @@ public sealed class ContractService(AppDbContext db) : IContractService
             var values = WordTemplateData.Contract(contract, template, employeeAccount?.FullName ?? "", employee.JobTitle,
                 employeeAccount?.PhoneNumber ?? "", terms, pdfProducts.Select(item => item.Product).ToArray(), preview, storeAddress);
             var images = signatureBytes is null ? null : new Dictionary<string, byte[]> { ["customer.signature"] = signatureBytes };
-            var effectiveTemplate = approvedTemplate is not null && approvedTemplate.AsSpan().StartsWith("PK"u8) ? approvedTemplate : templateBytes;
-            word = WordTemplateFiller.Fill(effectiveTemplate, WordTemplateSamples.Contract, values, productRows, images);
+            word = WordTemplateFiller.Fill(templateBytes, WordTemplateSamples.Contract, values, productRows, images);
             pdf = ContractPdfRenderer.Render(contract, employeeAccount?.FullName ?? "", employee.JobTitle,
-                employeeAccount?.PhoneNumber ?? "", pdfProducts, terms, signatureBytes, true, template);
+                employeeAccount?.PhoneNumber ?? "", pdfProducts, terms, signatureBytes, true,
+                template.PdfBackground is null ? ContractTemplateLibrary.FromContract(contract, null) : template, employeeSignature);
         }
         if (preview) return Result.Success(new PreparedContract(Map(contract), pdf, word, terms));
         db.ConsignmentContracts.Add(contract);
@@ -388,13 +371,13 @@ public sealed class ContractService(AppDbContext db) : IContractService
                 }).ToArray()
             }, System.Text.Json.JsonSerializerOptions.Web),
             Terms = terms,
-            TemplateVersion = termsRequest is null ? templateVersion.ToString("N") : "terms-" + termsRequest.Id.ToString("N"),
+            TemplateVersion = template.Version.ToString("N"),
             SignatureContent = signatureBytes,
-            SignatureContentType = request.Signature?.ContentType
+            SignatureContentType = request.Signature?.ContentType,
+            EmployeeSignatureContent = employeeSignature,
+            EmployeeSignatureContentType = request.EmployeeSignature?.ContentType
         });
-        if (termsRequest is not null) { termsRequest.Status = "Used"; termsRequest.Version = Guid.NewGuid(); }
         try { await db.SaveChangesAsync(cancellationToken); }
-        catch (DbUpdateConcurrencyException) { return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.TERMS_CHANGED", "Yêu cầu điều khoản đã thay đổi. Hãy tải lại.")); }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_ConsignmentContracts_ContractNumber" })
         {
             return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.ALREADY_EXISTS", "Yêu cầu này đã tạo hợp đồng. Vui lòng kiểm tra lại trước khi thử tiếp."));
@@ -409,39 +392,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
         }
         if (draftTransaction is not null) await draftTransaction.CommitAsync(cancellationToken);
         return Result.Success(new PreparedContract(Map(contract), pdf, word, terms));
-    }
-
-    private static string? ExtractTermsFromWord(byte[] docxBytes)
-    {
-        if (docxBytes.AsSpan().StartsWith("OCS-TEXT:\n"u8)) return Encoding.UTF8.GetString(docxBytes.AsSpan(10));
-        try
-        {
-            using var stream = new MemoryStream(docxBytes);
-            using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(stream, false);
-            var body = doc.MainDocumentPart?.Document?.Body;
-            if (body is null) return null;
-            var paragraphs = body.Descendants<DocumentFormat.OpenXml.Wordprocessing.Paragraph>().ToList();
-            var startIndex = paragraphs.FindIndex(p => p.InnerText.Contains("ĐIỀU KHOẢN", StringComparison.OrdinalIgnoreCase));
-            if (startIndex == -1) return null;
-            var lines = new List<string>();
-            for (var i = startIndex + 1; i < paragraphs.Count; i++)
-            {
-                var p = paragraphs[i];
-                var text = p.InnerText.Trim();
-                if (p.InnerText.Contains("CHỮ KÝ KHÁCH HÀNG", StringComparison.OrdinalIgnoreCase) ||
-                    p.InnerText.Contains("[Chữ ký khách hàng]", StringComparison.OrdinalIgnoreCase))
-                    break;
-                if (!string.IsNullOrEmpty(text) && !text.StartsWith('[') &&
-                    !text.Contains(WordTemplateSamples.TermsInstruction, StringComparison.Ordinal))
-                    lines.Add(text);
-            }
-            var result = string.Join("\n", lines);
-            return string.IsNullOrWhiteSpace(result) ? null : result;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     public Task<string> GenerateBarcodeAsync(CancellationToken cancellationToken) =>
@@ -561,7 +511,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
             .ToList();
         var categories = await db.Categories.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.Name).Select(x => new ContractOption(x.Id, x.Name, null)).ToListAsync(cancellationToken);
         var locations = await db.StorageLocations.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.Name).Select(x => new ContractOption(x.Id, x.Name, null)).ToListAsync(cancellationToken);
-        return new ContractOptionsResponse(brands, categories, locations, systemConfig.ConsignmentDurationDays, systemConfig.EarlyWithdrawalFeeRate);
+        return new ContractOptionsResponse(brands, categories, locations, systemConfig.ConsignmentDurationDays, systemConfig.EarlyWithdrawalFeeRate, systemConfig.ConsignmentExpiryHandling);
     }
 
     public async Task<Result<ContractResponse>> GetAsync(Guid id, CancellationToken cancellationToken)
@@ -609,12 +559,10 @@ public sealed class ContractService(AppDbContext db) : IContractService
         var document = await db.ContractDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ContractId == contract.Id, cancellationToken);
         var template = ContractTemplateLibrary.FromContract(contract, document);
 
-        string? sigDataUrl = null;
-        if (document?.SignatureContent is { Length: > 0 } sigBytes)
-        {
-            var sigType = string.IsNullOrWhiteSpace(document.SignatureContentType) ? "image/png" : document.SignatureContentType;
-            sigDataUrl = $"data:{sigType};base64,{Convert.ToBase64String(sigBytes)}";
-        }
+        static string? DataUrl(byte[]? image, string? type) =>
+            image is { Length: > 0 } ? $"data:{(string.IsNullOrWhiteSpace(type) ? "image/png" : type)};base64,{Convert.ToBase64String(image)}" : null;
+        var sigDataUrl = DataUrl(document?.SignatureContent, document?.SignatureContentType);
+        var employeeSignature = DataUrl(document?.EmployeeSignatureContent, document?.EmployeeSignatureContentType);
 
         string? snapCustName = null;
         string? snapCustPhone = null;
@@ -645,7 +593,9 @@ public sealed class ContractService(AppDbContext db) : IContractService
                 x.ListedPrice,
                 x.AgreedCommissionRate,
                 x.Brand?.Name ?? "",
-                x.Category?.Name ?? ""
+                x.Category?.Name ?? "",
+                x.Material,
+                x.Description
             )).ToList();
 
         if (products.Count == 0 && document?.Content is { Length: > 0 } cnt && cnt[0] == (byte)'{')
@@ -764,7 +714,9 @@ public sealed class ContractService(AppDbContext db) : IContractService
             template.HeaderText,
             template.FooterText,
             contract.EarlyWithdrawalFeeRate,
-            ContractLayout.Parse(template.LayoutJson)
+            ContractLayout.Parse(template.LayoutJson),
+            ContractTemplateLibrary.Document(template),
+            employeeSignature
         );
 
         return Result.Success(detail);
@@ -808,7 +760,8 @@ public sealed class ContractService(AppDbContext db) : IContractService
             terms,
             signatureBytes,
             preview: !persist,
-            template: template);
+            template: template,
+            employeeSignature: existing?.EmployeeSignatureContent);
 
         if (!persist) return pdf;
 

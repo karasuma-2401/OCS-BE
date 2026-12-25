@@ -46,9 +46,9 @@ public sealed class ConsignmentsController(IConsignmentService consignmentServic
         [FromServices] OCS.Api.Context.AppDbContext db,
         CancellationToken cancellationToken)
     {
-        var template = await templates.GetAsync(cancellationToken);
+        var template = await templates.GetForSigningAsync(cancellationToken);
         var sysConfig = await SystemConfigService.ReadEffectiveAsync(db, cancellationToken);
-        var effectiveTermsResult = ContractTermsFormatter.BuildEffectiveTerms(template.DefaultTerms, sysConfig.EarlyWithdrawalFeeRate, isCustomApprovedTerms: false);
+        var effectiveTermsResult = ContractTermsFormatter.BuildEffectiveTerms(template.DefaultTerms, sysConfig.EarlyWithdrawalFeeRate);
         if (!effectiveTermsResult.IsSuccess)
             return Result.Failure<object>(effectiveTermsResult.Error!).ToActionResult(this);
 
@@ -62,9 +62,8 @@ public sealed class ConsignmentsController(IConsignmentService consignmentServic
             EffectiveTerms = effectiveTermsResult.Data!,
             sysConfig.EarlyWithdrawalFeeRate,
             template.Version,
-            template.DefaultTermDays,
-            template.DefaultExpiryHandling,
-            template.Layout
+            template.Layout,
+            template.Content
         });
     }
     /// <summary>

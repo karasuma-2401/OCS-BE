@@ -1,6 +1,6 @@
 namespace OCS.Api.Entities;
 
-/// <summary>Yêu cầu xem xét điều khoản riêng cho một lần lập hợp đồng.</summary>
+/// <summary>Yêu cầu điều chỉnh điều khoản trước đây. Chức năng đã bỏ, chỉ giữ bảng để không mất dữ liệu cũ.</summary>
 public sealed class ContractTermsRequest
 {
     public Guid Id { get; set; } = Guid.NewGuid();

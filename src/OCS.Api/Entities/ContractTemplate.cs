@@ -14,6 +14,8 @@ public sealed class ContractTemplate
     public string DefaultTerms { get; set; } = "";
     /// <summary>Cách trình bày và thông tin Bên A; để trống thì dùng thể thức chuẩn.</summary>
     public string? LayoutJson { get; set; }
+    /// <summary>Tài liệu soạn trực tiếp trên trang mẫu; để trống là mẫu cũ, dựng từ các ô nội dung phía trên.</summary>
+    public string? ContentJson { get; set; }
     public byte[]? PdfBackground { get; set; }
     public string FieldMappingsJson { get; set; } = "[]";
     public Guid Version { get; set; } = Guid.Empty;

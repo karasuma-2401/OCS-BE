@@ -12,7 +12,6 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
     dotnet publish "src/OCS.Api/OCS.Api.csproj" \
     --configuration Release \
     --output /app/publish \
-    --no-restore \
     /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

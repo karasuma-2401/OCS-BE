@@ -6,8 +6,8 @@ namespace OCS.Api.Services;
 
 public static partial class ContractTermsFormatter
 {
-    public const int MaxPersistedTermsLength = 6000;
-    public const int MaxTemplateDefaultTermsLength = 5800;
+    public const int MaxPersistedTermsLength = 20000;
+    public const int MaxTemplateDefaultTermsLength = 19800;
     public const string FeeRatePlaceholder = "{{EARLY_WITHDRAWAL_FEE_RATE}}";
     /// <summary>Tham số quản lý chèn trong điều khoản, cùng kiểu ngoặc vuông với mẫu Word.</summary>
     public const string FeeRateToken = "[Tỷ lệ phí rút sớm]";
@@ -36,7 +36,8 @@ public static partial class ContractTermsFormatter
         return $"Phí rút hàng sớm của mỗi sản phẩm bằng giá niêm yết nhân với tỷ lệ phí rút sớm {rateText}% trên hợp đồng; làm tròn đến 2 chữ số thập phân.";
     }
 
-    public static Result<string> BuildEffectiveTerms(string? baseTerms, decimal earlyWithdrawalFeeRate, bool isCustomApprovedTerms)
+    /// <param name="requireExactRate">Điều khoản phải ghi đúng tỷ lệ của hợp đồng; mặc định hệ thống tự sửa tỷ lệ trong mẫu cũ dạng chữ thường.</param>
+    public static Result<string> BuildEffectiveTerms(string? baseTerms, decimal earlyWithdrawalFeeRate, bool requireExactRate = false)
     {
         var trimmedBase = string.IsNullOrWhiteSpace(baseTerms) ? null : baseTerms.Trim();
         var expectedRateText = earlyWithdrawalFeeRate.ToString("0.##", CultureInfo.InvariantCulture);
@@ -48,7 +49,7 @@ public static partial class ContractTermsFormatter
         if (ContractRichTextTerms.IsRich(trimmedBase))
         {
             var plain = ContractRichTextTerms.ToPlainText(trimmedBase);
-            var checkedTerms = BuildEffectiveTerms(plain, earlyWithdrawalFeeRate, isCustomApprovedTerms: true);
+            var checkedTerms = BuildEffectiveTerms(plain, earlyWithdrawalFeeRate, requireExactRate: true);
             if (!checkedTerms.IsSuccess) return checkedTerms;
             var hasFeeClause = checkedTerms.Data == plain.Trim();
             var richTerms = hasFeeClause
@@ -57,7 +58,7 @@ public static partial class ContractTermsFormatter
             return ValidateMaxLength(richTerms, appended: !hasFeeClause);
         }
 
-        if (isCustomApprovedTerms && trimmedBase is not null)
+        if (requireExactRate && trimmedBase is not null)
         {
             var hasMatchingFeeClause = false;
             foreach (var segment in SentenceBoundaryPattern().Split(trimmedBase))
@@ -70,7 +71,7 @@ public static partial class ContractTermsFormatter
                 {
                     return Result.Failure<string>(ApplicationError.Validation(
                         "CONTRACT.TERMS_FEE_RATE_MISMATCH",
-                        $"Điều khoản đã duyệt đang tính phí rút hàng sớm theo tỷ lệ hoa hồng, không tương thích với tỷ lệ phí rút sớm {expectedRateText}% trên hợp đồng."));
+                        $"Điều khoản đang tính phí rút hàng sớm theo tỷ lệ hoa hồng, không tương thích với tỷ lệ phí rút sớm {expectedRateText}% trên hợp đồng."));
                 }
 
                 var percentMatches = FeePercentagePattern().Matches(sentence);
@@ -85,7 +86,7 @@ public static partial class ContractTermsFormatter
                         {
                             return Result.Failure<string>(ApplicationError.Validation(
                                 "CONTRACT.TERMS_FEE_RATE_MISMATCH",
-                                $"Điều khoản đã duyệt ghi tỷ lệ phí rút sớm {numGroup.Value}% không khớp với tỷ lệ {expectedRateText}% đang áp dụng trên hợp đồng."));
+                                $"Điều khoản ghi tỷ lệ phí rút sớm {numGroup.Value}% không khớp với tỷ lệ {expectedRateText}% đang áp dụng trên hợp đồng."));
                         }
                     }
 
@@ -95,7 +96,7 @@ public static partial class ContractTermsFormatter
                 {
                     return Result.Failure<string>(ApplicationError.Validation(
                         "CONTRACT.TERMS_FEE_RATE_MISMATCH",
-                        $"Điều khoản đã duyệt đề cập phí rút hàng sớm nhưng chưa ghi rõ tỷ lệ {expectedRateText}% đang áp dụng trên hợp đồng."));
+                        $"Điều khoản đề cập phí rút hàng sớm nhưng chưa ghi rõ tỷ lệ {expectedRateText}% đang áp dụng trên hợp đồng."));
                 }
             }
 
@@ -103,7 +104,7 @@ public static partial class ContractTermsFormatter
                 return ValidateMaxLength(trimmedBase, appended: false);
         }
 
-        if (!isCustomApprovedTerms && trimmedBase is not null && EarlyWithdrawalKeywordPattern().IsMatch(trimmedBase))
+        if (!requireExactRate && trimmedBase is not null && EarlyWithdrawalKeywordPattern().IsMatch(trimmedBase))
         {
             var hasResolvedFeeClause = false;
             var updatedLines = new List<string>();

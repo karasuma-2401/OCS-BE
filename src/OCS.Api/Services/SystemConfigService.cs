@@ -26,6 +26,7 @@ public sealed class SystemConfigService(AppDbContext db)
     private static readonly string[] ConfigKeys =
     [
         SystemParameterKeys.ConsignmentDurationDays,
+        SystemParameterKeys.ConsignmentExpiryHandling,
         SystemParameterKeys.CommissionTierRates,
         SystemParameterKeys.EarlyWithdrawalFeeRate,
         SystemParameterKeys.PayoutAutoConfirmHours
@@ -37,7 +38,7 @@ public sealed class SystemConfigService(AppDbContext db)
     public async Task<Result<ReceptionDefaultsDto>> GetReceptionDefaultsAsync(CancellationToken ct)
     {
         var cfg = await ReadEffectiveAsync(db, ct);
-        return Result.Success(new ReceptionDefaultsDto(cfg.ConsignmentDurationDays, cfg.CommissionTierRates));
+        return Result.Success(new ReceptionDefaultsDto(cfg.ConsignmentDurationDays, cfg.ConsignmentExpiryHandling, cfg.CommissionTierRates));
     }
 
     public static async Task<SystemConfigDto> ReadEffectiveAsync(AppDbContext db, CancellationToken ct)
@@ -63,30 +64,9 @@ public sealed class SystemConfigService(AppDbContext db)
         if (Validate(request) is { } validationError)
             return Result.Failure<SystemConfigDto>(validationError);
 
-        if (string.IsNullOrWhiteSpace(request.Version))
-            return Result.Failure<SystemConfigDto>(ApplicationError.Validation("SYSTEM_CONFIG.VERSION", "Thiếu phiên bản cấu hình hiện tại."));
-
-        await using var tx = db.Database.IsRelational()
-            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
-            : null;
-
-        var existingRows = await db.SystemParameters
-            .Where(x => ConfigKeys.Contains(x.Key))
-            .ToDictionaryAsync(x => x.Key, StringComparer.Ordinal, ct);
-
-        var currentDto = BuildDto(existingRows.ToDictionary(kv => kv.Key, kv => kv.Value.Value, StringComparer.Ordinal));
-        if (!string.Equals(currentDto.Version, request.Version.Trim(), StringComparison.Ordinal))
+        return await SaveAsync(request.Version, new Dictionary<string, (string Value, string Description)>(StringComparer.Ordinal)
         {
-            return Result.Failure<SystemConfigDto>(
-                ApplicationError.Conflict("SYSTEM_CONFIG.CONFLICT", "Cấu hình hệ thống đã được cập nhật bởi phiên khác. Vui lòng tải lại trước khi lưu."));
-        }
-
-        var nextValues = new Dictionary<string, (string Value, string Description)>(StringComparer.Ordinal)
-        {
-            [SystemParameterKeys.ConsignmentDurationDays] = (
-                request.ConsignmentDurationDays.ToString(CultureInfo.InvariantCulture),
-                "Thời hạn ký gửi mặc định (ngày)"
-            ),
+            [SystemParameterKeys.ConsignmentDurationDays] = Duration(request.ConsignmentDurationDays),
             [SystemParameterKeys.CommissionTierRates] = (
                 JsonSerializer.Serialize(NormalizeTiers(request.CommissionTierRates), JsonOptions),
                 "Tỷ lệ hoa hồng mặc định theo hạng thương hiệu (%)"
@@ -99,7 +79,48 @@ public sealed class SystemConfigService(AppDbContext db)
                 request.PayoutAutoConfirmHours.ToString(CultureInfo.InvariantCulture),
                 "Thời gian tự động xác nhận tất toán sau chuyển khoản (giờ)"
             )
-        };
+        }, ct);
+    }
+
+    public async Task<ContractDefaultsDto> GetContractDefaultsAsync(CancellationToken ct) => Defaults(await ReadEffectiveAsync(db, ct));
+
+    public async Task<Result<ContractDefaultsDto>> UpdateContractDefaultsAsync(UpdateContractDefaultsRequest request, CancellationToken ct)
+    {
+        if (ValidateDuration(request.ConsignmentDurationDays) is { } durationError) return Result.Failure<ContractDefaultsDto>(durationError);
+        if (request.ExpiryHandling is not (nameof(ExpiryHandling.Return) or nameof(ExpiryHandling.Donate)))
+            return Result.Failure<ContractDefaultsDto>(ApplicationError.Validation("CONTRACT_DEFAULTS.EXPIRY_HANDLING", "Chọn cách xử lý khi hết hạn."));
+        var saved = await SaveAsync(request.Version, new Dictionary<string, (string Value, string Description)>(StringComparer.Ordinal)
+        {
+            [SystemParameterKeys.ConsignmentDurationDays] = Duration(request.ConsignmentDurationDays),
+            [SystemParameterKeys.ConsignmentExpiryHandling] = (request.ExpiryHandling, "Cách xử lý mặc định khi hết hạn ký gửi")
+        }, ct);
+        return saved.IsSuccess ? Result.Success(Defaults(saved.Data!)) : Result.Failure<ContractDefaultsDto>(saved.Error!);
+    }
+
+    private static ContractDefaultsDto Defaults(SystemConfigDto config) => new(config.ConsignmentDurationDays, config.ConsignmentExpiryHandling, config.Version);
+
+    private static (string Value, string Description) Duration(int days) => (days.ToString(CultureInfo.InvariantCulture), "Thời hạn ký gửi mặc định (ngày)");
+
+    /// <summary>Lưu các tham số được truyền vào; tham số khác giữ nguyên.</summary>
+    private async Task<Result<SystemConfigDto>> SaveAsync(string? version, Dictionary<string, (string Value, string Description)> nextValues, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            return Result.Failure<SystemConfigDto>(ApplicationError.Validation("SYSTEM_CONFIG.VERSION", "Thiếu phiên bản cấu hình hiện tại."));
+
+        await using var tx = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
+            : null;
+
+        var existingRows = await db.SystemParameters
+            .Where(x => ConfigKeys.Contains(x.Key))
+            .ToDictionaryAsync(x => x.Key, StringComparer.Ordinal, ct);
+
+        var currentDto = BuildDto(existingRows.ToDictionary(kv => kv.Key, kv => kv.Value.Value, StringComparer.Ordinal));
+        if (!string.Equals(currentDto.Version, version.Trim(), StringComparison.Ordinal))
+        {
+            return Result.Failure<SystemConfigDto>(
+                ApplicationError.Conflict("SYSTEM_CONFIG.CONFLICT", "Cấu hình hệ thống đã được cập nhật bởi phiên khác. Vui lòng tải lại trước khi lưu."));
+        }
 
         foreach (var (key, (value, description)) in nextValues)
         {
@@ -143,14 +164,16 @@ public sealed class SystemConfigService(AppDbContext db)
         return Result.Success(updated);
     }
 
+    private static ApplicationError? ValidateDuration(int days) =>
+        days is < SystemParameterKeys.MinConsignmentDurationDays or > SystemParameterKeys.MaxConsignmentDurationDays
+            ? ApplicationError.Validation(
+                "SYSTEM_CONFIG.DURATION",
+                $"Thời hạn ký gửi phải nằm trong khoảng {SystemParameterKeys.MinConsignmentDurationDays}–{SystemParameterKeys.MaxConsignmentDurationDays} ngày.")
+            : null;
+
     private static ApplicationError? Validate(UpdateSystemConfigRequest request)
     {
-        if (request.ConsignmentDurationDays is < SystemParameterKeys.MinConsignmentDurationDays or > SystemParameterKeys.MaxConsignmentDurationDays)
-        {
-            return ApplicationError.Validation(
-                "SYSTEM_CONFIG.DURATION",
-                $"Thời hạn ký gửi phải nằm trong khoảng {SystemParameterKeys.MinConsignmentDurationDays}–{SystemParameterKeys.MaxConsignmentDurationDays} ngày.");
-        }
+        if (ValidateDuration(request.ConsignmentDurationDays) is { } durationError) return durationError;
 
         if (request.PayoutAutoConfirmHours is < SystemParameterKeys.MinAutoConfirmHours or > SystemParameterKeys.MaxAutoConfirmHours)
         {
@@ -185,6 +208,10 @@ public sealed class SystemConfigService(AppDbContext db)
             SystemParameterKeys.MinConsignmentDurationDays,
             SystemParameterKeys.MaxConsignmentDurationDays);
 
+        var expiryHandling = parameters.GetValueOrDefault(SystemParameterKeys.ConsignmentExpiryHandling) == nameof(ExpiryHandling.Donate)
+            ? nameof(ExpiryHandling.Donate)
+            : SystemParameterKeys.DefaultConsignmentExpiryHandling;
+
         var autoConfirm = ParseInt(
             parameters.GetValueOrDefault(SystemParameterKeys.PayoutAutoConfirmHours),
             SystemParameterKeys.DefaultAutoConfirmHours,
@@ -197,10 +224,10 @@ public sealed class SystemConfigService(AppDbContext db)
 
         var tiers = ParseTiers(parameters.GetValueOrDefault(SystemParameterKeys.CommissionTierRates));
 
-        var canonical = $"{duration}|{autoConfirm}|{withdrawalFee:0.##}|{tiers.NoBrand:0.##}|{tiers.LocalBrand:0.##}|{tiers.Commercial:0.##}|{tiers.Luxury:0.##}";
+        var canonical = $"{duration}|{expiryHandling}|{autoConfirm}|{withdrawalFee:0.##}|{tiers.NoBrand:0.##}|{tiers.LocalBrand:0.##}|{tiers.Commercial:0.##}|{tiers.Luxury:0.##}";
         var version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
 
-        return new SystemConfigDto(duration, tiers, withdrawalFee, autoConfirm, version);
+        return new SystemConfigDto(duration, tiers, withdrawalFee, autoConfirm, version, expiryHandling);
     }
 
     private static int ParseInt(string? raw, int fallback, int min, int max) =>

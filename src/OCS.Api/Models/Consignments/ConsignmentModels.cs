@@ -73,6 +73,8 @@ public sealed class CreateReceptionRequest
     public Guid? AppointmentId { get; set; }
 
     public ContractImageRequest? Signature { get; set; }
+    /// <summary>Chữ ký của nhân viên lập hợp đồng.</summary>
+    public ContractImageRequest? EmployeeSignature { get; set; }
     public Guid? TemplateVersion { get; set; }
 
     public string IntakeType { get; set; } = "Consignment";
