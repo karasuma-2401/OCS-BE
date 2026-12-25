@@ -13,7 +13,8 @@ public sealed record CreateBuyoutInspectionRequest(
     [Required] Guid BrandId,
     [Required] Guid CategoryId,
     [Required, StringLength(1000, MinimumLength = 1)] string InspectionNotes,
-    bool Passed);
+    bool Passed,
+    [StringLength(100)] string? Material = null);
 
 public sealed record CreateBuyoutRequest(Guid InspectionId, decimal PurchasePrice, decimal ListedPrice);
 public sealed record ReviewBuyoutRequest(Guid ExpectedVersion, bool Approve, string? Reason);
@@ -22,9 +23,9 @@ public sealed record BuyoutApprovalConfig(bool Enabled, decimal? Threshold, Guid
 public sealed record UpdateBuyoutApprovalConfigRequest(bool Enabled, decimal? Threshold, Guid? ExpectedVersion, string? Reason);
 
 public sealed record BuyoutInspectionResponse(Guid Id, Guid CustomerId, string Name, string Size, string? Description,
-    int ConditionPercentage, Guid BrandId, Guid CategoryId, string InspectionNotes, Guid InspectedByEmployeeId, DateTimeOffset CreatedAt, bool Available, string CustomerName, string BrandName, string CategoryName);
+    int ConditionPercentage, Guid BrandId, Guid CategoryId, string InspectionNotes, Guid InspectedByEmployeeId, DateTimeOffset CreatedAt, bool Available, string CustomerName, string BrandName, string CategoryName, string? Material = null);
 public sealed record BuyoutInspectionSnapshot(Guid Id, Guid CustomerId, string Name, string Size, string? Description,
-    int ConditionPercentage, Guid BrandId, Guid CategoryId, string InspectionNotes, Guid InspectedByEmployeeId, DateTimeOffset CreatedAt, string BrandName, string CategoryName);
+    int ConditionPercentage, Guid BrandId, Guid CategoryId, string InspectionNotes, Guid InspectedByEmployeeId, DateTimeOffset CreatedAt, string BrandName, string CategoryName, string? Material = null);
 public sealed record BuyoutResponse(Guid Id, string BuyoutNumber, Guid CustomerId, Guid InspectionId,
     Guid CreatedByEmployeeId, Guid? ApprovedByEmployeeId, string Status, decimal PurchasePrice, decimal ListedPrice,
     Guid Version, DateTimeOffset CreatedAt, DateTimeOffset? PaidAt, Guid? PaidByEmployeeId, string? RejectionReason, Guid? ProductId, string? ProductBarcode, BuyoutInspectionSnapshot Inspection, string CustomerName,

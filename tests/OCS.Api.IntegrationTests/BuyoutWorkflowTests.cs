@@ -136,7 +136,7 @@ public sealed class BuyoutWorkflowTests
         var configured = await service.UpdateApprovalConfigAsync(manager, new(true, 500000, null, "Threshold"), default);
         Assert.True(configured.IsSuccess);
         Assert.False((await service.UpdateApprovalConfigAsync(manager, new(true, 400000, null, null), default)).IsSuccess);
-        var inspection = await service.InspectAsync(staff, new(customer, "Jacket", "M", null, 90, brand, category, "Passed", true), default);
+        var inspection = await service.InspectAsync(staff, new(customer, "Jacket", "M", null, 90, brand, category, "Passed", true, " Denim "), default);
         var created = await service.CreateAsync(staff, new(inspection.Data!.Id, purchasePrice, listedPrice), default);
         Assert.True(created.IsSuccess);
         Assert.Equal(status, created.Data!.Status);
@@ -154,6 +154,7 @@ public sealed class BuyoutWorkflowTests
             Assert.True(paid.IsSuccess);
             Assert.True((await service.GetReceiptAsync(created.Data.Id, default)).IsSuccess);
             var product = Assert.Single(db.Products);
+            Assert.Equal("Denim", product.Material);
             var priceChange = await new InventoryService(db).ChangePriceAsync(product.Id, staff, new(product.InventoryVersion, 900000, "Adjustment"), default);
             Assert.True(priceChange.IsSuccess);
         }

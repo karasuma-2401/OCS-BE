@@ -8,6 +8,7 @@ public sealed class BuyoutInspection : BaseEntity
     public Guid InspectedByEmployeeId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Size { get; set; } = string.Empty;
+    public string? Material { get; set; }
     public string? Description { get; set; }
     public int ConditionPercentage { get; set; }
     public Guid BrandId { get; set; }

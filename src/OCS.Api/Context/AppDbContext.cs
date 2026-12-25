@@ -31,6 +31,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Category> Categories => Set<Category>();
 
+    public DbSet<ProductSize> ProductSizes => Set<ProductSize>();
+
+    public DbSet<ProductMaterial> ProductMaterials => Set<ProductMaterial>();
+
     public DbSet<StorageLocation> StorageLocations => Set<StorageLocation>();
 
     public DbSet<AppointmentTimeSlot> AppointmentTimeSlots => Set<AppointmentTimeSlot>();

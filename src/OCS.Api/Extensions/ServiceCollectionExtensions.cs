@@ -150,6 +150,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAccountManagementService, AccountManagementService>();
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<InventoryService>();
+        services.AddScoped<CatalogService>();
         services.AddScoped<ExpiryProcessingService>();
         services.AddScoped<IncidentService>();
         services.AddScoped<SettlementService>();
