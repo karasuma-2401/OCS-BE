@@ -78,6 +78,6 @@ public static class ProductBarcodeGenerator
         exception.InnerException is PostgresException
         {
             SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: "IX_Products_Barcode_Normalized"
+            ConstraintName: "IX_Products_Barcode" or "IX_Products_Barcode_Normalized"
         };
 }
