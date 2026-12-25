@@ -127,45 +127,6 @@ public sealed class WordDocumentsHttpTests
         using var slipWordDoc = WordprocessingDocument.Open(new MemoryStream(await slipWord.Content.ReadAsByteArrayAsync()), false);
         Assert.Contains("Áo mẫu", slipWordDoc.MainDocumentPart!.Document.Body!.InnerText);
         Assert.NotEmpty(slipWordDoc.MainDocumentPart.Document.Body.Descendants<Drawing>());
-
-        var draft = Guid.NewGuid();
-        using var requestResponse = await client.PostAsJsonAsync("/api/contract-terms-requests", new { draftKey = draft, reason = "Khách đề nghị bổ sung điều khoản", customerPhone = "0901234567" });
-        Assert.True(requestResponse.IsSuccessStatusCode, await requestResponse.Content.ReadAsStringAsync());
-        var termsRequest = await requestResponse.Content.ReadFromJsonAsync<OCS.Api.Controllers.TermsRequestResponse>();
-        Assert.NotNull(termsRequest);
-        var specialRequest = request with { RequestId = draft, Products = [], Signature = null };
-        using var pendingPreview = await client.PostAsJsonAsync("/api/contracts/preview", specialRequest);
-        Assert.Equal(HttpStatusCode.Conflict, pendingPreview.StatusCode);
-        var specialTemplate = contractTemplate.ToArray();
-        using (var stream = new MemoryStream())
-        {
-            stream.Write(specialTemplate); stream.Position = 0;
-            using (var word = WordprocessingDocument.Open(stream, true))
-            {
-                word.MainDocumentPart!.Document.Body!.Descendants<Text>().Single(x => x.Text == "Điều khoản được quản lý xác nhận.").Text = "Điều khoản riêng đã được duyệt.";
-                word.MainDocumentPart.Document.Save();
-            }
-            specialTemplate = stream.ToArray();
-        }
-        using (var approval = new MultipartFormDataContent())
-        {
-            approval.Add(new StringContent(termsRequest.Version.ToString()), "version");
-            approval.Add(new ByteArrayContent(specialTemplate), "file", "dieu-khoan-rieng.docx");
-            using var decision = await client.PutAsync($"/api/contract-terms-requests/{termsRequest.Id}/approve", approval);
-            Assert.True(decision.IsSuccessStatusCode, await decision.Content.ReadAsStringAsync());
-        }
-        using var approvedPreview = await client.PostAsJsonAsync("/api/contracts/preview", specialRequest with { TermsRequestId = termsRequest.Id });
-        Assert.True(approvedPreview.IsSuccessStatusCode, await approvedPreview.Content.ReadAsStringAsync());
-        Assert.Equal("application/pdf", approvedPreview.Content.Headers.ContentType?.MediaType);
-        Assert.True((await approvedPreview.Content.ReadAsByteArrayAsync()).AsSpan().StartsWith("%PDF"u8));
-        using var approvedWord = await client.PostAsJsonAsync("/api/contracts/preview?format=word", specialRequest with { TermsRequestId = termsRequest.Id });
-        using (var word = WordprocessingDocument.Open(new MemoryStream(await approvedWord.Content.ReadAsByteArrayAsync()), false))
-            Assert.Contains("Điều khoản riêng đã được duyệt.", word.MainDocumentPart!.Document.Body!.InnerText);
-        using var unsigned = await client.PostAsJsonAsync("/api/contracts", specialRequest with { TermsRequestId = termsRequest.Id });
-        Assert.Equal(HttpStatusCode.BadRequest, unsigned.StatusCode);
-        var signature = new ContractImageRequest { ContentType = "image/png", Data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
-        using var specialResult = await client.PostAsJsonAsync("/api/contracts", specialRequest with { TermsRequestId = termsRequest.Id, Signature = signature });
-        Assert.True(specialResult.StatusCode == HttpStatusCode.Created, await specialResult.Content.ReadAsStringAsync());
     }
 
     private sealed class TestHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)

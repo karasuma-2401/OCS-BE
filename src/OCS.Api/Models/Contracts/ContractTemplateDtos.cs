@@ -13,12 +13,11 @@ public sealed record ContractTemplateResponse(
     DateTimeOffset? UpdatedAt,
     string? PdfBase64,
     IReadOnlyList<ContractPdfFieldMapping> FieldMappings,
-    int? DefaultTermDays = null,
-    string? DefaultExpiryHandling = null,
     int Id = 0,
     string Name = "",
     bool IsActive = false,
-    ContractLayout? Layout = null
+    ContractLayout? Layout = null,
+    ContractNode? Content = null
 );
 
 /// <summary>Phiên bản quản lý đang xem, để không áp dụng nhầm mẫu người khác vừa sửa.</summary>
@@ -36,12 +35,12 @@ public sealed record UpdateContractTemplateRequest
     [MaxLength(200)] public string OrganizationName { get; init; } = "";
     [MaxLength(1000)] public string HeaderText { get; init; } = "";
     [MaxLength(1000)] public string FooterText { get; init; } = "";
-    [MaxLength(6000)] public string DefaultTerms { get; init; } = "";
+    [MaxLength(20000)] public string DefaultTerms { get; init; } = "";
     public Guid Version { get; init; }
     public string? PdfBase64 { get; init; }
     public List<ContractPdfFieldMapping> FieldMappings { get; init; } = [];
-    public int? DefaultTermDays { get; init; } = 60;
-    public string? DefaultExpiryHandling { get; init; } = "Return";
     /// <summary>Bỏ trống thì giữ cách trình bày đã lưu.</summary>
     public ContractLayout? Layout { get; init; }
+    /// <summary>Tài liệu soạn trên trang mẫu. Có tài liệu thì tên hợp đồng và điều khoản lấy từ tài liệu, không dùng các ô riêng.</summary>
+    public ContractNode? Content { get; init; }
 }

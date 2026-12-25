@@ -18,8 +18,9 @@ public sealed record CreateContractRequest
     [Required, MaxLength(20)] public string ExpiryHandling { get; init; } = string.Empty;
     [MaxLength(6000)] public string? Terms { get; init; }
     public Guid? TemplateVersion { get; init; }
-    public Guid? TermsRequestId { get; init; }
     public ContractImageRequest? Signature { get; init; }
+    /// <summary>Chữ ký của nhân viên lập hợp đồng.</summary>
+    public ContractImageRequest? EmployeeSignature { get; init; }
 }
 
 /// <summary>Thông tin bổ sung được ghi riêng cho hợp đồng, không tự sửa hồ sơ khách.</summary>
@@ -101,7 +102,8 @@ public sealed record ContractOptionsResponse(
     IReadOnlyList<ContractOption> Categories,
     IReadOnlyList<ContractOption> Locations,
     int DefaultTermDays = 30,
-    decimal DefaultEarlyWithdrawalFeeRate = 10m);
+    decimal DefaultEarlyWithdrawalFeeRate = 10m,
+    string DefaultExpiryHandling = "Return");
 
 /// <summary>Thông tin cơ bản của hợp đồng đã lập.</summary>
 public sealed record ContractResponse(
@@ -121,7 +123,9 @@ public sealed record ContractDetailProductDto(
     decimal ListedPrice,
     decimal? AgreedCommissionRate,
     string BrandName,
-    string CategoryName);
+    string CategoryName,
+    string? Material = null,
+    string? Description = null);
 
 /// <summary>Chi tiết đầy đủ của hợp đồng phục vụ hiển thị và in ấn trên giao diện web.</summary>
 public sealed record ContractDetailDto(
@@ -149,4 +153,6 @@ public sealed record ContractDetailDto(
     string? OrganizationName = null,
     string? HeaderText = null,
     string? FooterText = null, decimal? EarlyWithdrawalFeeRate = null,
-    ContractLayout? Layout = null);
+    ContractLayout? Layout = null,
+    ContractNode? Content = null,
+    string? EmployeeSignatureDataUrl = null);

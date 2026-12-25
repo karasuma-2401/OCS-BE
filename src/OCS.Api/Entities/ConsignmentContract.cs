@@ -26,6 +26,8 @@ public sealed class ConsignmentContract : BaseEntity
     public string? FooterTextSnapshot { get; set; }
     /// <summary>Cách trình bày lúc ký; hợp đồng cũ chưa có thì dùng thể thức chuẩn.</summary>
     public string? TemplateLayoutSnapshot { get; set; }
+    /// <summary>Tài liệu lúc ký, thông tin cửa hàng đã điền sẵn; hợp đồng cũ để trống.</summary>
+    public string? TemplateContentSnapshot { get; set; }
 
     public string? EmployeeNameSnapshot { get; set; }
     public string? EmployeeTitleSnapshot { get; set; }

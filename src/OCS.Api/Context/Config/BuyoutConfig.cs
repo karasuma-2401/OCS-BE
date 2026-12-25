@@ -46,6 +46,7 @@ public sealed class BuyoutConfig : IEntityTypeConfiguration<Buyout>
             .HasPrecision(18, 2);
 
         builder.Property(x => x.SignatureContentType).HasMaxLength(20);
+        builder.Property(x => x.EmployeeSignatureContentType).HasMaxLength(20);
         builder.Property(x => x.Version).IsConcurrencyToken();
         builder.Property(x => x.RejectionReason).HasMaxLength(1000);
         builder.Property(x => x.ApprovalDecisionReason).HasMaxLength(50);

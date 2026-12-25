@@ -29,7 +29,34 @@ public sealed class ContractTemplateController(IContractTemplateService template
 
     /// <summary>Nội dung và thể thức chuẩn để bắt đầu một mẫu mới.</summary>
     [HttpGet("standard")]
-    public ActionResult<ContractTemplateResponse> Standard() => Ok(templates.GetStandard());
+    public async Task<ActionResult<ContractTemplateResponse>> Standard(CancellationToken cancellationToken) => Ok(await templates.GetStandardAsync(cancellationToken));
+
+    /// <summary>Các trường chèn được vào mẫu: trường hệ thống và trường của cửa hàng.</summary>
+    [HttpGet("fields")]
+    public async Task<ActionResult<IReadOnlyList<ContractFieldResponse>>> Fields(CancellationToken cancellationToken) => Ok(await templates.ListFieldsAsync(cancellationToken));
+
+    /// <summary>Thêm trường của cửa hàng.</summary>
+    [HttpPost("fields")]
+    public async Task<IActionResult> CreateField(SaveContractFieldRequest request, CancellationToken cancellationToken) =>
+        TryGetActor(out var actorId) ? (await templates.SaveFieldAsync(null, request, actorId, cancellationToken)).ToActionResult(this) : Unauthorized();
+
+    /// <summary>Sửa trường của cửa hàng; hợp đồng đã tạo không thay đổi.</summary>
+    [HttpPut("fields/{id:int}")]
+    public async Task<IActionResult> UpdateField(int id, SaveContractFieldRequest request, CancellationToken cancellationToken) =>
+        TryGetActor(out var actorId) ? (await templates.SaveFieldAsync(id, request, actorId, cancellationToken)).ToActionResult(this) : Unauthorized();
+
+    /// <summary>Xóa trường không còn dùng trong mẫu nào.</summary>
+    [HttpDelete("fields/{id:int}")]
+    public async Task<IActionResult> DeleteField(int id, CancellationToken cancellationToken)
+    {
+        var result = await templates.DeleteFieldAsync(id, cancellationToken);
+        return result.IsSuccess ? NoContent() : result.ToActionResult(this);
+    }
+
+    /// <summary>Sửa dữ liệu mẫu dùng khi xem thử; không ảnh hưởng hợp đồng.</summary>
+    [HttpPut("sample-values")]
+    public async Task<IActionResult> SaveSampleValues(SaveContractSampleValuesRequest request, CancellationToken cancellationToken) =>
+        (await templates.SaveSampleValuesAsync(request, cancellationToken)).ToActionResult(this);
 
     /// <summary>Lưu thêm một mẫu; mẫu đang áp dụng không đổi.</summary>
     [HttpPost]
@@ -64,9 +91,9 @@ public sealed class ContractTemplateController(IContractTemplateService template
     /// <summary>Xem PDF minh họa bằng mẫu đang chỉnh mà không lưu.</summary>
     [HttpPost("preview")]
     [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
-    public IActionResult Preview(UpdateContractTemplateRequest request)
+    public async Task<IActionResult> Preview(UpdateContractTemplateRequest request, CancellationToken cancellationToken)
     {
-        var result = templates.Preview(request);
+        var result = await templates.PreviewAsync(request, cancellationToken);
         return result.IsSuccess ? File(result.Data!, "application/pdf") : result.ToActionResult(this);
     }
 }

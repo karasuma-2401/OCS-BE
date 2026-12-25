@@ -483,6 +483,13 @@ namespace OCS.Api.Context.Migrations
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uuid");
 
+                    b.Property<byte[]>("EmployeeSignatureContent")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("EmployeeSignatureContentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<bool>("IsAutoApproved")
                         .HasColumnType("boolean");
 
@@ -764,6 +771,9 @@ namespace OCS.Api.Context.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("TemplateContentSnapshot")
+                        .HasColumnType("text");
+
                     b.Property<string>("TemplateLayoutSnapshot")
                         .HasColumnType("text");
 
@@ -772,8 +782,8 @@ namespace OCS.Api.Context.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.Property<string>("TermsSnapshot")
-                        .HasMaxLength(6000)
-                        .HasColumnType("character varying(6000)");
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)");
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -840,6 +850,13 @@ namespace OCS.Api.Context.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<byte[]>("EmployeeSignatureContent")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("EmployeeSignatureContentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<byte[]>("SignatureContent")
                         .HasColumnType("bytea");
 
@@ -853,12 +870,72 @@ namespace OCS.Api.Context.Migrations
                         .HasColumnType("character varying(40)");
 
                     b.Property<string>("Terms")
-                        .HasMaxLength(6000)
-                        .HasColumnType("character varying(6000)");
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)");
 
                     b.HasKey("ContractId");
 
                     b.ToTable("ContractDocuments");
+                });
+
+            modelBuilder.Entity("OCS.Api.Entities.ContractField", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.HasIndex("Label")
+                        .IsUnique();
+
+                    b.ToTable("ContractFields", (string)null);
+                });
+
+            modelBuilder.Entity("OCS.Api.Entities.ContractSampleValue", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("ContractSampleValues", (string)null);
                 });
 
             modelBuilder.Entity("OCS.Api.Entities.ContractTemplate", b =>
@@ -870,10 +947,13 @@ namespace OCS.Api.Context.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
                     NpgsqlPropertyBuilderExtensions.HasIdentityOptions(b.Property<int>("Id"), 2L, null, null, null, null, null);
 
+                    b.Property<string>("ContentJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("DefaultTerms")
                         .IsRequired()
-                        .HasMaxLength(6000)
-                        .HasColumnType("character varying(6000)");
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)");
 
                     b.Property<string>("FieldMappingsJson")
                         .IsRequired()
