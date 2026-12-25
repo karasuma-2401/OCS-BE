@@ -140,6 +140,23 @@ public sealed class ExpiryProcessingTests
         }
     }
 
+    /// <summary>Bộ lọc ngày của giao diện gửi kèm +07:00; PostgreSQL chỉ nhận UTC nên trước đây danh sách trả lỗi 500.</summary>
+    [PostgresFact]
+    public async Task DateFiltersAcceptVietnamOffsetOnPostgres()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var db = database.Context();
+        var from = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.FromHours(7));
+        var to = from.AddDays(30);
+        var expiry = new ExpiryProcessingService(db, TimeProvider.System, new ConfigurationBuilder().Build());
+
+        var result = await expiry.ListAsync(new ExpiryQuery(DeadlineFrom: from, DeadlineTo: to), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(0, result.Data!.TotalCount);
+        Assert.Empty(await new ContractService(db).ListAsync(1, fromDate: from, toDate: to));
+    }
+
     [Fact]
     public async Task CustomerFiltersRunBeforePaginationAndMatchGuestSnapshots()
     {

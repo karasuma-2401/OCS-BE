@@ -813,11 +813,13 @@ public sealed class ContractService(AppDbContext db) : IContractService
         }
         if (fromDate.HasValue)
         {
-            q = q.Where(x => x.SignedAt >= fromDate.Value);
+            var from = fromDate.Value.ToUniversalTime();
+            q = q.Where(x => x.SignedAt >= from);
         }
         if (toDate.HasValue)
         {
-            q = q.Where(x => x.SignedAt <= toDate.Value);
+            var to = toDate.Value.ToUniversalTime();
+            q = q.Where(x => x.SignedAt <= to);
         }
 
         var items = await q.OrderByDescending(x => x.SignedAt).ThenBy(x => x.Id)
