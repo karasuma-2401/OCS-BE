@@ -24,7 +24,7 @@ public sealed class WordTemplateSamplesController(AppDbContext db) : ControllerB
         if (kind is not (WordTemplateSamples.Contract or WordTemplateSamples.Product)) return NotFound();
         var name = kind == WordTemplateSamples.Contract ? "mau-hop-dong.docx" : "mau-thong-tin-san-pham.docx";
         var existingTerms = kind == WordTemplateSamples.Contract
-            ? await db.ContractTemplates.AsNoTracking().Where(x => x.Id == 1).Select(x => x.DefaultTerms).SingleOrDefaultAsync(cancellationToken)
+            ? ContractRichTextTerms.ToPlainText(await db.ContractTemplates.AsNoTracking().OrderByDescending(x => x.IsActive).ThenBy(x => x.Id).Select(x => x.DefaultTerms).FirstOrDefaultAsync(cancellationToken))
             : null;
         return File(WordTemplateSamples.Create(kind, existingTerms), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name);
     }

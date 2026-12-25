@@ -20,6 +20,8 @@ WORKDIR /app
 EXPOSE 8080
 ENV ASPNETCORE_HTTP_PORTS=8080
 ENV ASPNETCORE_ENVIRONMENT=Production
+# Phông cùng kích thước chữ với Times New Roman và Arial, dùng cho PDF hợp đồng.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-liberation && rm -rf /var/lib/apt/lists/*
 USER $APP_UID
 COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "OCS.Api.dll"]

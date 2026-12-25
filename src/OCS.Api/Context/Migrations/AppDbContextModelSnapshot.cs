@@ -764,6 +764,9 @@ namespace OCS.Api.Context.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("TemplateLayoutSnapshot")
+                        .HasColumnType("text");
+
                     b.Property<string>("TemplateTitleSnapshot")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -861,7 +864,11 @@ namespace OCS.Api.Context.Migrations
             modelBuilder.Entity("OCS.Api.Entities.ContractTemplate", b =>
                 {
                     b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.HasIdentityOptions(b.Property<int>("Id"), 2L, null, null, null, null, null);
 
                     b.Property<string>("DefaultTerms")
                         .IsRequired()
@@ -881,6 +888,21 @@ namespace OCS.Api.Context.Migrations
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("LayoutJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasDefaultValue("Mẫu hợp đồng ký gửi");
 
                     b.Property<string>("OrganizationName")
                         .IsRequired()
@@ -907,10 +929,11 @@ namespace OCS.Api.Context.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ContractTemplates", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_ContractTemplates_Singleton", "\"Id\" = 1");
-                        });
+                    b.HasIndex("IsActive")
+                        .IsUnique()
+                        .HasFilter("\"IsActive\"");
+
+                    b.ToTable("ContractTemplates", (string)null);
                 });
 
             modelBuilder.Entity("OCS.Api.Entities.ContractTermsRequest", b =>

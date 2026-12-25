@@ -53,7 +53,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
         if (employee is null)
             return Result.Failure<PreparedContract>(ApplicationError.Forbidden("CONTRACT.EMPLOYEE_REQUIRED", "Tài khoản chưa có hồ sơ nhân viên."));
         var employeeAccount = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == employeeId, cancellationToken);
-        var template = await db.ContractTemplates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken) ?? new ContractTemplate();
+        var template = await ContractTemplateLibrary.ActiveAsync(db, cancellationToken);
         var templateVersion = template.Version;
         if (request.TemplateVersion.HasValue && request.TemplateVersion.Value != templateVersion)
             return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT_TEMPLATE.CHANGED", "Mẫu hợp đồng đã được cập nhật. Hãy tải lại mẫu và kiểm tra điều khoản trước khi tiếp tục."));
@@ -264,10 +264,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
             return Result.Failure<PreparedContract>(termsResult.Error!);
         terms = termsResult.Data!;
         contract.TermsSnapshot = terms;
-        contract.TemplateTitleSnapshot = template.Title;
-        contract.OrganizationNameSnapshot = template.OrganizationName;
-        contract.HeaderTextSnapshot = template.HeaderText;
-        contract.FooterTextSnapshot = template.FooterText;
+        ContractTemplateLibrary.Snapshot(contract, template);
         contract.EmployeeNameSnapshot = employeeAccount?.FullName;
         contract.EmployeeTitleSnapshot = employee.JobTitle;
         contract.EmployeePhoneSnapshot = employeeAccount?.PhoneNumber;
@@ -610,7 +607,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
         }
 
         var document = await db.ContractDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ContractId == contract.Id, cancellationToken);
-        var template = await db.ContractTemplates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken) ?? new ContractTemplate();
+        var template = ContractTemplateLibrary.FromContract(contract, document);
 
         string? sigDataUrl = null;
         if (document?.SignatureContent is { Length: > 0 } sigBytes)
@@ -619,10 +616,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
             sigDataUrl = $"data:{sigType};base64,{Convert.ToBase64String(sigBytes)}";
         }
 
-        string? title = null;
-        string? organizationName = null;
-        string? headerText = null;
-        string? footerText = null;
         string? snapCustName = null;
         string? snapCustPhone = null;
 
@@ -632,14 +625,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
             {
                 using var jsonDoc = System.Text.Json.JsonDocument.Parse(content);
                 var root = jsonDoc.RootElement;
-                if (root.TryGetProperty("title", out var p1) || root.TryGetProperty("Title", out p1))
-                    title = p1.GetString();
-                if (root.TryGetProperty("organizationName", out var p2) || root.TryGetProperty("OrganizationName", out p2))
-                    organizationName = p2.GetString();
-                if (root.TryGetProperty("headerText", out var p3) || root.TryGetProperty("HeaderText", out p3))
-                    headerText = p3.GetString();
-                if (root.TryGetProperty("footerText", out var p4) || root.TryGetProperty("FooterText", out p4))
-                    footerText = p4.GetString();
                 if (root.TryGetProperty("customerName", out var p5) || root.TryGetProperty("CustomerName", out p5))
                     snapCustName = p5.GetString();
                 if (root.TryGetProperty("customerPhone", out var p6) || root.TryGetProperty("CustomerPhone", out p6))
@@ -648,25 +633,6 @@ public sealed class ContractService(AppDbContext db) : IContractService
             catch (System.Text.Json.JsonException) { }
         }
 
-        title = !string.IsNullOrWhiteSpace(contract.TemplateTitleSnapshot)
-            ? contract.TemplateTitleSnapshot
-            : (string.IsNullOrWhiteSpace(title) ? template.Title : title);
-
-        organizationName = !string.IsNullOrWhiteSpace(contract.OrganizationNameSnapshot)
-            ? contract.OrganizationNameSnapshot
-            : (string.IsNullOrWhiteSpace(organizationName) ? template.OrganizationName : organizationName);
-
-        headerText = !string.IsNullOrWhiteSpace(contract.HeaderTextSnapshot)
-            ? contract.HeaderTextSnapshot
-            : (string.IsNullOrWhiteSpace(headerText) ? template.HeaderText : headerText);
-
-        footerText = !string.IsNullOrWhiteSpace(contract.FooterTextSnapshot)
-            ? contract.FooterTextSnapshot
-            : (string.IsNullOrWhiteSpace(footerText) ? template.FooterText : footerText);
-
-        var terms = !string.IsNullOrWhiteSpace(contract.TermsSnapshot)
-            ? contract.TermsSnapshot
-            : (document?.Terms ?? template.DefaultTerms);
         var products = contract.Products
             .Where(x => x.ApprovalStatus != Consts.ProductApprovalStatus.Rejected)
             .OrderBy(x => x.CreatedAt)
@@ -790,14 +756,15 @@ public sealed class ContractService(AppDbContext db) : IContractService
             employeeName,
             employeeTitle,
             employeePhone,
-            terms,
+            template.DefaultTerms,
             sigDataUrl,
             products,
-            title,
-            organizationName,
-            headerText,
-            footerText,
-            contract.EarlyWithdrawalFeeRate
+            template.Title,
+            template.OrganizationName,
+            template.HeaderText,
+            template.FooterText,
+            contract.EarlyWithdrawalFeeRate,
+            ContractLayout.Parse(template.LayoutJson)
         );
 
         return Result.Success(detail);
@@ -822,14 +789,14 @@ public sealed class ContractService(AppDbContext db) : IContractService
 
         if (contract is null) return null;
 
-        var template = await db.ContractTemplates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, cancellationToken) ?? new ContractTemplate();
+        var template = ContractTemplateLibrary.FromContract(contract, existing);
         var pdfProducts = contract.Products
             .Where(x => x.ApprovalStatus != Consts.ProductApprovalStatus.Rejected)
             .OrderBy(x => x.CreatedAt)
             .Select(x => (x, x.Brand?.Name ?? "", x.Category?.Name ?? "")).ToList();
 
         var employeeAccount = contract.CreatedByEmployee?.Account;
-        var terms = existing?.Terms ?? (string.IsNullOrWhiteSpace(template.DefaultTerms) ? null : template.DefaultTerms);
+        var terms = string.IsNullOrWhiteSpace(template.DefaultTerms) ? null : template.DefaultTerms;
         var signatureBytes = existing?.SignatureContent;
 
         var pdf = ContractPdfRenderer.Render(

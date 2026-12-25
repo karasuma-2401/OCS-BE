@@ -14,8 +14,15 @@ public sealed record ContractTemplateResponse(
     string? PdfBase64,
     IReadOnlyList<ContractPdfFieldMapping> FieldMappings,
     int? DefaultTermDays = null,
-    string? DefaultExpiryHandling = null
+    string? DefaultExpiryHandling = null,
+    int Id = 0,
+    string Name = "",
+    bool IsActive = false,
+    ContractLayout? Layout = null
 );
+
+/// <summary>Phiên bản quản lý đang xem, để không áp dụng nhầm mẫu người khác vừa sửa.</summary>
+public sealed record ApplyContractTemplateRequest(Guid Version);
 
 /// <summary>Vùng điền dữ liệu; tọa độ và kích thước tính theo phần trăm trang, gốc ở góc trên trái.</summary>
 public sealed record ContractPdfFieldMapping(string Field, int Page, double X, double Y, double Width, double Height);
@@ -23,6 +30,8 @@ public sealed record ContractPdfFieldMapping(string Field, int Page, double X, d
 /// <summary>Thông tin mẫu PDF quản lý muốn lưu hoặc xem thử.</summary>
 public sealed record UpdateContractTemplateRequest
 {
+    /// <summary>Tên để phân biệt các mẫu đã lưu; bỏ trống thì giữ tên cũ.</summary>
+    [MaxLength(100)] public string? Name { get; init; }
     [Required, MaxLength(200)] public string Title { get; init; } = "";
     [MaxLength(200)] public string OrganizationName { get; init; } = "";
     [MaxLength(1000)] public string HeaderText { get; init; } = "";
@@ -33,4 +42,6 @@ public sealed record UpdateContractTemplateRequest
     public List<ContractPdfFieldMapping> FieldMappings { get; init; } = [];
     public int? DefaultTermDays { get; init; } = 60;
     public string? DefaultExpiryHandling { get; init; } = "Return";
+    /// <summary>Bỏ trống thì giữ cách trình bày đã lưu.</summary>
+    public ContractLayout? Layout { get; init; }
 }

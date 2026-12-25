@@ -494,7 +494,7 @@ public sealed class ConsignmentService(
 
             if (contract is not null)
             {
-                var template = await dbContext.ContractTemplates.AsNoTracking().SingleOrDefaultAsync(t => t.Id == 1, cancellationToken) ?? new ContractTemplate();
+                var template = await ContractTemplateLibrary.ActiveAsync(dbContext, cancellationToken);
                 if (request.TemplateVersion != template.Version)
                     return Result.Failure<ReceptionContractResponse>(ApplicationError.Conflict("CONTRACT_TEMPLATE.CHANGED", "Mẫu hợp đồng đã thay đổi. Hãy tải lại, xem và ký lại."));
 
@@ -508,10 +508,7 @@ public sealed class ConsignmentService(
                 var effectiveTerms = termsResult.Data!;
 
                 contract.TermsSnapshot = effectiveTerms;
-                contract.TemplateTitleSnapshot = template.Title;
-                contract.OrganizationNameSnapshot = template.OrganizationName;
-                contract.HeaderTextSnapshot = template.HeaderText;
-                contract.FooterTextSnapshot = template.FooterText;
+                ContractTemplateLibrary.Snapshot(contract, template);
                 contract.EmployeeNameSnapshot = staff?.FullName;
                 contract.EmployeeTitleSnapshot = staffProf?.JobTitle;
                 contract.EmployeePhoneSnapshot = staff?.PhoneNumber;
