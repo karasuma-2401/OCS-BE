@@ -104,17 +104,29 @@ public static class ContractPdfRenderer
         }
     }
 
+    /// <summary>Đọc ảnh chữ ký gửi lên; trả về null khi ảnh không hợp lệ hoặc quá 512 KB.</summary>
+    public static byte[]? ReadSignature(ContractImageRequest image)
+    {
+        if (string.IsNullOrWhiteSpace(image.Data) || image.Data.Length > 700000) return null;
+        try
+        {
+            var data = Convert.FromBase64String(image.Data);
+            return data.Length <= 512 * 1024 && IsValidSignature(data, image.ContentType) ? data : null;
+        }
+        catch (FormatException) { return null; }
+    }
+
     public static byte[] Render(ConsignmentContract contract, string employeeName, string employeeTitle, string employeePhone,
-        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview = false, ContractTemplate? template = null)
+        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview = false, ContractTemplate? template = null, byte[]? employeeSignature = null)
     {
         EnsureFontResolver();
         if (template?.PdfBackground is not null)
-            return RenderCustom(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template);
-        return ContractPdfDocument.Render(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template ?? new ContractTemplate());
+            return RenderCustom(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template, employeeSignature);
+        return ContractPdfDocument.Render(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template ?? new ContractTemplate(), employeeSignature);
     }
 
     private static byte[] RenderCustom(ConsignmentContract contract, string employeeName, string employeeTitle, string employeePhone,
-        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview, ContractTemplate template)
+        IReadOnlyList<(Product Product, string Brand, string Category)> products, string? terms, byte[]? signature, bool preview, ContractTemplate template, byte[]? employeeSignature)
     {
         static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "Chưa cung cấp" : value.Trim();
         static string Date(DateTimeOffset value) => value.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
@@ -214,7 +226,7 @@ public static class ContractPdfRenderer
             FooterText = template.FooterText,
             DefaultTerms = template.DefaultTerms
         };
-        var appendix = Render(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, appendixTemplate);
+        var appendix = Render(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, appendixTemplate, employeeSignature);
         using var appendixPdf = PdfReader.Open(new MemoryStream(appendix), PdfDocumentOpenMode.Import);
         foreach (var page in appendixPdf.Pages) pdf.AddPage(page);
         using var output = new MemoryStream();

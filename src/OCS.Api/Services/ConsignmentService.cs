@@ -61,6 +61,9 @@ public sealed class ConsignmentService(
         catch (FormatException) { return Result.Failure<ReceptionContractResponse>(ApplicationError.Validation("CONSIGNMENT.INVALID_SIGNATURE", "Không thể đọc chữ ký.")); }
         if (signatureBytes.Length > 512 * 1024 || !ContractPdfRenderer.IsValidSignature(signatureBytes, request.Signature.ContentType))
             return Result.Failure<ReceptionContractResponse>(ApplicationError.Validation("CONSIGNMENT.INVALID_SIGNATURE", "Ảnh chữ ký không hợp lệ hoặc vượt quá 512 KB."));
+        byte[]? employeeSignature = null;
+        if (request.EmployeeSignature is { } employeeImage && (employeeSignature = ContractPdfRenderer.ReadSignature(employeeImage)) is null)
+            return Result.Failure<ReceptionContractResponse>(ApplicationError.Validation("CONSIGNMENT.INVALID_SIGNATURE", "Ảnh chữ ký nhân viên không hợp lệ hoặc vượt quá 512 KB."));
         var bankParts = new[] { request.CustomerInfo.BankCode, request.CustomerInfo.BankAccountNumber, request.CustomerInfo.BankAccountHolderName };
         if (bankParts.Any(x => !string.IsNullOrWhiteSpace(x)) && bankParts.Any(string.IsNullOrWhiteSpace))
             return Result.Failure<ReceptionContractResponse>(ApplicationError.Validation("CUSTOMER.INVALID_BANK", "Vui lòng nhập đầy đủ thông tin tài khoản ngân hàng."));
@@ -362,6 +365,8 @@ public sealed class ConsignmentService(
                     TotalPurchasePrice = totalPurchase,
                     SignatureContent = signatureBytes,
                     SignatureContentType = request.Signature.ContentType,
+                    EmployeeSignatureContent = employeeSignature,
+                    EmployeeSignatureContentType = request.EmployeeSignature?.ContentType,
                     Status = BuyoutStatus.Approved
                 };
                 dbContext.Buyouts.Add(buyout);
@@ -495,23 +500,22 @@ public sealed class ConsignmentService(
             if (contract is not null)
             {
                 var template = await ContractTemplateLibrary.ActiveAsync(dbContext, cancellationToken);
-                if (request.TemplateVersion != template.Version)
+                var fields = await ContractTemplateLibrary.FieldsAsync(dbContext, cancellationToken);
+                if (request.TemplateVersion != ContractContent.SigningVersion(template, ContractContent.Of(template, fields), fields))
                     return Result.Failure<ReceptionContractResponse>(ApplicationError.Conflict("CONTRACT_TEMPLATE.CHANGED", "Mẫu hợp đồng đã thay đổi. Hãy tải lại, xem và ký lại."));
 
                 var staff = await dbContext.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == staffId, cancellationToken);
                 var staffProf = await dbContext.EmployeeProfiles.AsNoTracking().FirstOrDefaultAsync(ep => ep.Id == staffId, cancellationToken);
 
                 var feeRate = contract.EarlyWithdrawalFeeRate ?? systemConfig.EarlyWithdrawalFeeRate;
-                var termsResult = ContractTermsFormatter.BuildEffectiveTerms(template.DefaultTerms, feeRate, isCustomApprovedTerms: false);
-                if (!termsResult.IsSuccess)
-                    return Result.Failure<ReceptionContractResponse>(termsResult.Error!);
-                var effectiveTerms = termsResult.Data!;
-
-                contract.TermsSnapshot = effectiveTerms;
-                ContractTemplateLibrary.Snapshot(contract, template);
+                contract.EarlyWithdrawalFeeRate = feeRate;
                 contract.EmployeeNameSnapshot = staff?.FullName;
                 contract.EmployeeTitleSnapshot = staffProf?.JobTitle;
                 contract.EmployeePhoneSnapshot = staff?.PhoneNumber;
+                var termsResult = ContractTemplateLibrary.Snapshot(contract, template, fields, note: request.Note);
+                if (!termsResult.IsSuccess)
+                    return Result.Failure<ReceptionContractResponse>(termsResult.Error!);
+                var effectiveTerms = termsResult.Data!;
 
                 var snapshot = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
                 {
@@ -537,7 +541,7 @@ public sealed class ConsignmentService(
                         Images = dbContext.ProductImages.Local.Where(i => i.ProductId == item.Product.Id).OrderBy(i => i.SortOrder).Select(i => i.Url).ToArray()
                     }).ToArray()
                 }, System.Text.Json.JsonSerializerOptions.Web);
-                dbContext.ContractDocuments.Add(new ContractDocument { ContractId = contractId, Content = snapshot, SignatureContent = signatureBytes, SignatureContentType = request.Signature.ContentType, Terms = effectiveTerms, TemplateVersion = template.Version.ToString("N") });
+                dbContext.ContractDocuments.Add(new ContractDocument { ContractId = contractId, Content = snapshot, SignatureContent = signatureBytes, SignatureContentType = request.Signature.ContentType, EmployeeSignatureContent = employeeSignature, EmployeeSignatureContentType = request.EmployeeSignature?.ContentType, Terms = effectiveTerms, TemplateVersion = template.Version.ToString("N") });
             }
             if (linkedAppointment is not null)
             {

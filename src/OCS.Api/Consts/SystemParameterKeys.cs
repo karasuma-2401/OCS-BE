@@ -12,6 +12,9 @@ public static class SystemParameterKeys
     public const int MinConsignmentDurationDays = 1;
     public const int MaxConsignmentDurationDays = 365;
 
+    public const string ConsignmentExpiryHandling = "consignment.default_expiry_handling";
+    public const string DefaultConsignmentExpiryHandling = "Return";
+
     public const string CommissionTierRates = "commission.tier_rates";
 
     public const string EarlyWithdrawalFeeRate = "early_withdrawal.default_fee_rate";
