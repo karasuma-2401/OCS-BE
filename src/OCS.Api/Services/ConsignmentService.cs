@@ -48,6 +48,11 @@ public sealed class ConsignmentService(
             return Result.Failure<ReceptionContractResponse>(
                 ApplicationError.Validation("CONSIGNMENT.ITEM_NAME_REQUIRED", "Vui lòng nhập tên cho từng sản phẩm."));
         }
+        if (request.Items.Any(item => string.Equals(item.ApprovalStatus?.Trim(), "Rejected", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result.Failure<ReceptionContractResponse>(
+                ApplicationError.Validation("CONSIGNMENT.REJECTED_ITEMS_NOT_ALLOWED", "Sản phẩm bị từ chối không được đưa vào phiếu ký gửi."));
+        }
         if (request.Signature is null || request.Signature.ContentType is not ("image/png" or "image/jpeg") ||
             string.IsNullOrWhiteSpace(request.Signature.Data) || request.Signature.Data.Length > 700000)
             return Result.Failure<ReceptionContractResponse>(ApplicationError.Validation("CONSIGNMENT.SIGNATURE_REQUIRED", "Khách hàng cần ký xác nhận trước khi lưu."));
@@ -362,24 +367,22 @@ public sealed class ConsignmentService(
                 dbContext.Buyouts.Add(buyout);
             }
 
-            var todayProductCount = await dbContext.Products
-                .CountAsync(p => p.Barcode.StartsWith($"OCS-{shortDateStamp}-") || p.Barcode.StartsWith($"REJ-{shortDateStamp}-"), cancellationToken);
+            var barcodePrefix = isBuyout ? ProductBarcodeGenerator.BuyoutPrefix : ProductBarcodeGenerator.ConsignmentPrefix;
+            var generatedBarcodes = await ProductBarcodeGenerator.GenerateBatchAsync(
+                dbContext, barcodePrefix, now, request.Items.Count, cancellationToken);
 
             var createdProductsDto = new List<ReceptionCreatedProductDto>();
             var pdfProducts = new List<(Product Product, string Brand, string Category)>();
             decimal totalEstimatedValue = 0m;
             decimal totalCustomerPayout = 0m;
             int approvedCount = 0;
-            int rejectedCount = 0;
 
             for (var index = 0; index < request.Items.Count; index++)
             {
                 var item = request.Items[index];
                 var brand = brands[item.BrandId];
-                var isRejected = string.Equals(item.ApprovalStatus?.Trim(), "Rejected", StringComparison.OrdinalIgnoreCase);
 
-                var prefix = isRejected ? "REJ" : "OCS";
-                var barcode = await GenerateUniqueBarcodeAsync(prefix, shortDateStamp, todayProductCount + index + 1, cancellationToken);
+                var barcode = generatedBarcodes[index];
                 var productId = Guid.NewGuid();
 
                 var descBuilder = new StringBuilder();
@@ -388,8 +391,6 @@ public sealed class ConsignmentService(
                 descBuilder.Append(item.HasLabel ? "Tem mác: Còn nguyên. " : "Tem mác: Đã mất/cắt. ");
                 if (!string.IsNullOrWhiteSpace(item.DefectNotes))
                     descBuilder.Append("Ghi chú lỗi: ").Append(item.DefectNotes.Trim()).Append(". ");
-                if (isRejected && !string.IsNullOrWhiteSpace(item.RejectionReason))
-                    descBuilder.Append("Lý do từ chối: ").Append(item.RejectionReason.Trim()).Append('.');
 
                 var product = new Product
                 {
@@ -402,8 +403,8 @@ public sealed class ConsignmentService(
                     ConditionPercentage = Math.Clamp(item.ConditionPercentage, 0, 100),
                     BrandId = brand.Id,
                     CategoryId = item.CategoryId,
-                    ApprovalStatus = isRejected ? ProductApprovalStatus.Rejected : ProductApprovalStatus.Approved,
-                    Status = isRejected ? ProductStatus.Cancelled : ProductStatus.PendingProcessing
+                    ApprovalStatus = ProductApprovalStatus.Approved,
+                    Status = ProductStatus.PendingProcessing
                 };
 
                 decimal brandConfiguredRate = brand.DefaultCommissionRate > 0
@@ -415,26 +416,16 @@ public sealed class ConsignmentService(
                 if (!isBuyout)
                 {
                     product.AssignConsignmentTerms(contractId, item.ListedPrice, brand, effectiveRate);
-                    if (!isRejected)
-                    {
-                        var evidence = $"Phiếu tiếp nhận {contractNumber} - Thẩm định đạt tại quầy";
-                        product.RecordVerifiedAgreement(item.ListedPrice, evidence);
-                    }
-                    else
-                    {
-                        product.AgreementEvidence = !string.IsNullOrWhiteSpace(item.RejectionReason)
-                            ? $"Từ chối: {item.RejectionReason.Trim()}"
-                            : "Không đạt tiêu chuẩn ký gửi";
-                    }
-
-                    customerPayout = isRejected ? 0m : product.CalculateEstimatedConsignorPayout();
+                    var evidence = $"Phiếu tiếp nhận {contractNumber} - Thẩm định đạt tại quầy";
+                    product.RecordVerifiedAgreement(item.ListedPrice, evidence);
+                    customerPayout = product.CalculateEstimatedConsignorPayout();
                 }
                 else
                 {
                     var purchasePrice = item.PurchasePrice ?? decimal.Round(item.ListedPrice * 0.5m, 0, MidpointRounding.AwayFromZero);
                     product.AssignBuyoutTerms(contractId, item.ListedPrice, purchasePrice);
                     effectiveRate = 0m;
-                    customerPayout = isRejected ? 0m : purchasePrice;
+                    customerPayout = purchasePrice;
                 }
 
                 dbContext.Products.Add(product);
@@ -480,23 +471,14 @@ public sealed class ConsignmentService(
                         Id = Guid.NewGuid(),
                         ProductId = productId,
                         Url = url,
-                        ImageType = isRejected
-                            ? ProductImageType.Incident
-                            : (imgIdx == 0 ? ProductImageType.Cover : ProductImageType.Detail),
+                        ImageType = imgIdx == 0 ? ProductImageType.Cover : ProductImageType.Detail,
                         SortOrder = imgIdx
                     });
                 }
 
-                if (isRejected)
-                {
-                    rejectedCount++;
-                }
-                else
-                {
-                    approvedCount++;
-                    totalEstimatedValue += item.ListedPrice;
-                    totalCustomerPayout += customerPayout;
-                }
+                approvedCount++;
+                totalEstimatedValue += item.ListedPrice;
+                totalCustomerPayout += customerPayout;
 
                 createdProductsDto.Add(new ReceptionCreatedProductDto
                 {
@@ -603,7 +585,7 @@ public sealed class ConsignmentService(
                 CustomerPhone = customerPhone,
                 TotalReceivedItems = request.ActualItemCount > 0 ? request.ActualItemCount : request.Items.Count,
                 TotalApprovedItems = approvedCount,
-                TotalRejectedItems = rejectedCount,
+                TotalRejectedItems = 0,
                 TotalEstimatedValue = totalEstimatedValue,
                 TotalCustomerPayout = totalCustomerPayout,
                 ExpiryHandling = expiryHandling.ToString(),
@@ -833,18 +815,6 @@ public sealed class ConsignmentService(
         return Result.Success(true);
     }
 
-
-    private async Task<string> GenerateUniqueBarcodeAsync(string prefix, string shortDateStamp, int startSeq, CancellationToken ct)
-    {
-        var seq = startSeq;
-        while (true)
-        {
-            var candidate = $"{prefix}-{shortDateStamp}-{seq:0000}";
-            var exists = await dbContext.Products.AnyAsync(p => p.Barcode == candidate, ct);
-            if (!exists) return candidate;
-            seq++;
-        }
-    }
 
     private bool IsValidStorageImageUrl(string? url, out string? error)
     {

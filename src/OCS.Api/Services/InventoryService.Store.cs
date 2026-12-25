@@ -94,7 +94,6 @@ public sealed partial class InventoryService
                     StorageLocation = location,
                     StorageLocationId = location?.Id
                 };
-                product.Barcode = $"SO-{product.Id:N}";
                 product.AssignStoreTerms(item.ListedPrice!.Value, item.PurchasePrice!.Value);
                 if (request.Offer) product.OfferForSale();
                 foreach (var (type, bytes) in images)
@@ -121,11 +120,24 @@ public sealed partial class InventoryService
             }
         }
         db.Products.AddRange(products);
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException e) when (e.InnerException is PostgresException
-        { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_Products_IntakeRequestId" })
+        var now = DateTimeOffset.UtcNow;
+        for (var attempt = 0; ; attempt++)
         {
-            return Duplicate();
+            var barcodes = await ProductBarcodeGenerator.GenerateBatchAsync(
+                db, ProductBarcodeGenerator.StoreOwnedPrefix, now, products.Count, ct);
+            for (var index = 0; index < products.Count; index++)
+                products[index].Barcode = barcodes[index];
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateException e) when (e.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_Products_IntakeRequestId" })
+            {
+                return Duplicate();
+            }
+            catch (DbUpdateException e) when (attempt < 3 && ProductBarcodeGenerator.IsBarcodeUniqueViolation(e)) { }
         }
         return Result.Success(products.ConvertAll(Map));
     }

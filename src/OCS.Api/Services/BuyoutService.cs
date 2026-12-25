@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OCS.Api.Common;
 using OCS.Api.Consts;
@@ -245,15 +245,23 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
             return Invalid<BuyoutResponse>("Vị trí kho, thương hiệu và danh mục phải đang hoạt động.");
         var now = clock.GetUtcNow();
         var product = new Product { Name = item.Inspection.Name, Size = item.Inspection.Size, Description = item.Inspection.Description, ConditionPercentage = item.Inspection.ConditionPercentage, BrandId = item.Inspection.BrandId, CategoryId = item.Inspection.CategoryId, StorageLocationId = request.StorageLocationId, ApprovalStatus = ProductApprovalStatus.Approved };
-        product.Barcode = $"BO-{product.Id:N}";
         product.AssignBuyoutTerms(b.Id, item.ListedPrice, b.TotalPurchasePrice);
         product.OfferForSale();
         b.PaidAt = now; b.PaidByEmployeeId = actor; b.Version = Guid.NewGuid();
         db.Products.Add(product);
         db.ProductStatusHistories.Add(new ProductStatusHistory { ProductId = product.Id, PreviousStatus = ProductStatus.PendingProcessing, NewStatus = ProductStatus.OnSale, ChangedByAccountId = actor, OccurredAt = now, Reason = "Customer agreed and buyout payment confirmed" });
         db.FinancialTransactions.Add(new FinancialTransaction { BuyoutId = b.Id, CustomerId = b.CustomerId, Type = FinancialTransactionType.Expense, Amount = b.TotalPurchasePrice, PaymentMethod = request.PaymentMethod == "Cash" ? PaymentMethod.Cash : PaymentMethod.BankTransfer, BankTransactionReference = request.BankTransactionReference?.Trim(), Status = FinancialTransactionStatus.Success, OccurredAt = now, PerformedByEmployeeId = actor });
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { return Conflict<BuyoutResponse>("Phiếu đã thay đổi. Vui lòng tải lại."); }
+        for (var attempt = 0; ; attempt++)
+        {
+            product.Barcode = await ProductBarcodeGenerator.GenerateAsync(db, ProductBarcodeGenerator.BuyoutPrefix, now, ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateConcurrencyException) { return Conflict<BuyoutResponse>("Phiếu đã thay đổi. Vui lòng tải lại."); }
+            catch (DbUpdateException ex) when (attempt < 3 && ProductBarcodeGenerator.IsBarcodeUniqueViolation(ex)) { }
+        }
         return Result.Success(Map(b, item, product));
     }
 

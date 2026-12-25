@@ -174,6 +174,35 @@ public sealed class ReceptionEditingTests
         var result = await new ConsignmentService(db, null!).CreateReceptionAsync(staff.Id, request);
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.Equal(Convert.FromBase64String(Signature().Data), Assert.Single(db.Buyouts).SignatureContent);
+        Assert.Matches(@"^BO-\d{6}-\d{4,}$", Assert.Single(db.Products).Barcode);
+    }
+
+    [Fact]
+    public async Task ConsignmentReceptionRejectsRejectedItemsWithoutCreatingProducts()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var staff = new Account { AccountType = AccountType.Internal, Status = AccountStatus.Active, FullName = "Staff", PhoneNumber = "0900000001" };
+        var customer = new Account { AccountType = AccountType.Customer, Status = AccountStatus.Active, FullName = "Customer", PhoneNumber = "0900000003" };
+        db.EmployeeProfiles.Add(new EmployeeProfile { Id = staff.Id, Account = staff, Status = EmployeeStatus.Working });
+        db.CustomerProfiles.Add(new CustomerProfile { Id = customer.Id, Account = customer });
+        var brand = new Brand { Name = "Brand", DefaultCommissionRate = 20 };
+        var category = new Category { Name = "Category" };
+        db.AddRange(brand, category);
+        await db.SaveChangesAsync();
+
+        var request = new CreateReceptionRequest
+        {
+            Signature = Signature(),
+            TemplateVersion = Guid.Empty,
+            ActualItemCount = 1,
+            CustomerInfo = new ReceptionCustomerInfoDto { FullName = customer.FullName, PhoneNumber = customer.PhoneNumber },
+            Items = [new CreateReceptionItemDto { Name = "Áo lỗi", BrandId = brand.Id, CategoryId = category.Id, Size = "M", ApprovalStatus = "Rejected", RejectionReason = "Rách" }]
+        };
+        var result = await new ConsignmentService(db, null!).CreateReceptionAsync(staff.Id, request);
+        Assert.False(result.IsSuccess);
+        Assert.Equal("CONSIGNMENT.REJECTED_ITEMS_NOT_ALLOWED", result.Error!.Code);
+        Assert.Empty(db.Products);
+        Assert.Empty(db.ConsignmentContracts);
     }
     [Fact]
     public async Task EmptyProductCanBeDraftedButCannotBeFinalized()

@@ -26,7 +26,7 @@ public sealed class BarcodeTests
         await db.SaveChangesAsync();
         var service = new ContractService(db);
         var barcode = await service.GenerateBarcodeAsync(default);
-        Assert.Matches("^OCS-[0-9A-F]{16}$", barcode);
+        Assert.Matches(@"^OCS-\d{6}-\d{4,}$", barcode);
         var now = DateTimeOffset.UtcNow;
         var product = new ContractProductRequest { Name = "Áo", Size = "M", Barcode = barcode, BrandId = brand.Id, CategoryId = category.Id, AgreedCommissionRate = 20, ListedPrice = 120000 };
         var request = new CreateContractRequest { RequestId = Guid.NewGuid(), SignedAt = now, EndsAt = now.AddDays(30), ExpiryHandling = "Return", Guest = new ContractGuestRequest { FullName = "Khách", PhoneNumber = "0901234567" }, Products = [product] };
@@ -105,5 +105,28 @@ public sealed class BarcodeTests
         Assert.Matches("^OCS-[0-9A-F]{16}$", products.Single(x => x.Name == "Thiếu mã").Barcode);
         products.Single(x => x.Name == "Thiếu mã").Barcode = "existing-1";
         await Assert.ThrowsAsync<DbUpdateException>(() => check.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task UnifiedBarcodeGeneratorProducesSequentialCodesPerPrefix()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var brand = new Brand { Name = "Brand", DefaultCommissionRate = 20 };
+        var category = new Category { Name = "Category" };
+        db.AddRange(brand, category);
+        await db.SaveChangesAsync();
+
+        var now = new DateTimeOffset(2026, 12, 25, 3, 0, 0, TimeSpan.Zero); // 10:00 +07:00
+        db.Products.Add(new Product { Name = "Existing", Size = "M", Barcode = "BO-261225-0004", BrandId = brand.Id, CategoryId = category.Id });
+        await db.SaveChangesAsync();
+
+        var buyoutBatch = await ProductBarcodeGenerator.GenerateBatchAsync(db, ProductBarcodeGenerator.BuyoutPrefix, now, 2, default);
+        Assert.Equal(["BO-261225-0005", "BO-261225-0006"], buyoutBatch);
+
+        var storeBatch = await ProductBarcodeGenerator.GenerateBatchAsync(db, ProductBarcodeGenerator.StoreOwnedPrefix, now, 2, default);
+        Assert.Equal(["SO-261225-0001", "SO-261225-0002"], storeBatch);
+
+        var consignmentCode = await ProductBarcodeGenerator.GenerateAsync(db, ProductBarcodeGenerator.ConsignmentPrefix, now, default);
+        Assert.Equal("OCS-261225-0001", consignmentCode);
     }
 }

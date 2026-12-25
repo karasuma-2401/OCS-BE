@@ -181,11 +181,14 @@ public sealed class ContractService(AppDbContext db) : IContractService
             string.IsNullOrWhiteSpace(x.Name) || x.Name.Length > 200 || string.IsNullOrWhiteSpace(x.Size) || x.Size.Length > 30 ||
             x.ConditionPercentage is < 0 or > 100 || x.ListedPrice < 0 || x.ListedPrice > 9999999999999999m || decimal.Round(x.ListedPrice, 2) != x.ListedPrice ||
             x.AgreedCommissionRate is null or < 0 or > 100 || decimal.Round(x.AgreedCommissionRate.Value, 2) != x.AgreedCommissionRate.Value ||
-            x.Description?.Length > 2000 || (x.Barcode is not null && !Regex.IsMatch(x.Barcode, "^OCS-[0-9A-F]{16}$", RegexOptions.CultureInvariant))))
+            x.Description?.Length > 2000 || (x.Barcode is not null && !Regex.IsMatch(x.Barcode, @"^OCS-(?:\d{6}-\d{4,}|[0-9A-F]{16})$", RegexOptions.CultureInvariant))))
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_PRODUCTS", "Thông tin sản phẩm hoặc danh mục không hợp lệ."));
-        // Legacy callers without a barcode receive a stable value for the same draft.
-        var barcodes = request.Products.Select((item, index) => item.Barcode ??
-            "OCS-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{numberId:N}:{index}")))[..16]).ToArray();
+        var missingCount = request.Products.Count(item => item.Barcode is null);
+        var generatedBarcodes = missingCount > 0
+            ? await ProductBarcodeGenerator.GenerateBatchAsync(db, ProductBarcodeGenerator.ConsignmentPrefix, DateTimeOffset.UtcNow, missingCount, cancellationToken)
+            : [];
+        var generatedIndex = 0;
+        var barcodes = request.Products.Select(item => item.Barcode ?? generatedBarcodes[generatedIndex++]).ToArray();
 #pragma warning disable CA1304, CA1311 // EF Core dich ToUpper sang SQL.
         if (barcodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != barcodes.Length ||
             await db.Products.AnyAsync(product => product.Barcode != null && barcodes.Contains(product.Barcode.Trim().ToUpper()), cancellationToken))
@@ -443,16 +446,8 @@ public sealed class ContractService(AppDbContext db) : IContractService
         }
     }
 
-    public async Task<string> GenerateBarcodeAsync(CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            var barcode = "OCS-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
-#pragma warning disable CA1304, CA1311, CA1862 // EF Core dich ToUpper sang SQL.
-            if (!await db.Products.AnyAsync(product => product.Barcode != null && product.Barcode.Trim().ToUpper() == barcode, cancellationToken)) return barcode;
-#pragma warning restore CA1304, CA1311, CA1862
-        }
-    }
+    public Task<string> GenerateBarcodeAsync(CancellationToken cancellationToken) =>
+        ProductBarcodeGenerator.GenerateAsync(db, ProductBarcodeGenerator.ConsignmentPrefix, DateTimeOffset.UtcNow, cancellationToken);
 
     public async Task<IReadOnlyList<BarcodeLabelProduct>?> GetBarcodeProductsAsync(Guid id, CancellationToken cancellationToken)
     {
