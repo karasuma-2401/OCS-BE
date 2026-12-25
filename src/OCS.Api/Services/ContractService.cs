@@ -181,7 +181,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
             string.IsNullOrWhiteSpace(x.Name) || x.Name.Length > 200 || string.IsNullOrWhiteSpace(x.Size) || x.Size.Length > 30 ||
             x.ConditionPercentage is < 0 or > 100 || x.ListedPrice < 0 || x.ListedPrice > 9999999999999999m || decimal.Round(x.ListedPrice, 2) != x.ListedPrice ||
             x.AgreedCommissionRate is null or < 0 or > 100 || decimal.Round(x.AgreedCommissionRate.Value, 2) != x.AgreedCommissionRate.Value ||
-            x.Description?.Length > 2000 || (x.Barcode is not null && !Regex.IsMatch(x.Barcode, @"^OCS-(?:\d{6}-\d{4,}|[0-9A-F]{16})$", RegexOptions.CultureInvariant))))
+            x.Description?.Length > 2000 || x.Material?.Length > 100 || (x.Barcode is not null && !Regex.IsMatch(x.Barcode, @"^OCS-(?:\d{6}-\d{4,}|[0-9A-F]{16})$", RegexOptions.CultureInvariant))))
             return Result.Failure<PreparedContract>(ApplicationError.Validation("CONTRACT.INVALID_PRODUCTS", "Thông tin sản phẩm hoặc danh mục không hợp lệ."));
         var missingCount = request.Products.Count(item => item.Barcode is null);
         var generatedBarcodes = missingCount > 0
@@ -315,6 +315,7 @@ public sealed class ContractService(AppDbContext db) : IContractService
             {
                 Name = item.Name.Trim(),
                 Size = item.Size.Trim(),
+                Material = item.Material?.Trim(),
                 Description = item.Description?.Trim(),
                 ConditionPercentage = item.ConditionPercentage,
                 CategoryId = item.CategoryId,

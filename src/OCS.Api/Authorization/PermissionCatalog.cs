@@ -19,6 +19,7 @@ public static class PermissionCatalog
     public const string AppointmentsStaffUpdate = "appointments.staff.update";
     public const string AppointmentsStaffReception = "appointments.staff.reception";
     public const string StoreInventory = "products.store.manage";
+    public const string CatalogsManage = "catalogs.manage";
     public const string ProductsCreate = "products.create";
     public const string ProductsRead = "products.read";
     public const string ProductsApprove = "products.approve";
@@ -102,7 +103,8 @@ public static class PermissionCatalog
         new(SettingsRead, "Xem cấu hình hệ thống", "Xem các tham số vận hành của cửa hàng.", 42),
         new(SettingsUpdate, "Sửa cấu hình hệ thống", "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.", 43),
         new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44),
-        new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.", 45)
+        new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.", 45),
+        new(CatalogsManage, "Quản lý danh mục", "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.", 46)
     ];
 
     public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
@@ -121,19 +123,19 @@ public static class PermissionCatalog
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultRolePermissions =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
-            ["Admin"] = [.. RequiredAdminCodes, StoreInventory, ScreenInventory, ProductsRead, ProductsOffer, ProductsLocation, ProductsPrice],
+            ["Admin"] = [.. RequiredAdminCodes, CatalogsManage, StoreInventory, ScreenInventory, ProductsRead, ProductsOffer, ProductsLocation, ProductsPrice],
             ["Manager"] =
             [
                 WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AccountsCreate, AccountsRead, AccountsUpdate, AccountsStatus,
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
-                StoreInventory, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
+                CatalogsManage, StoreInventory, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
                 IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage, ReportsRead
             ],
             ["Staff"] =
             [
                 WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AppointmentsStaffRead, AppointmentsStaffUpdate,
-                AppointmentsStaffReception, ProductsCreate, ProductsRead, ProductsOffer, ProductsLocation, ExpiryRead, ExpiryReturn, ExpiryDonate, ScreenPos, ScreenInventory,
+                AppointmentsStaffReception, CatalogsManage, ProductsCreate, ProductsRead, ProductsOffer, ProductsLocation, ExpiryRead, ExpiryReturn, ExpiryDonate, ScreenPos, ScreenInventory,
                 ScreenConsignment, ScreenCustomers, ScreenSettlement, ScreenReports,
                 IncidentsRead, IncidentsCreate
             ],

@@ -66,7 +66,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         if (!await EmployeeActive(actor, ct)) return Fail<BuyoutInspectionResponse>("BUYOUT.EMPLOYEE_INVALID", "Cần tài khoản nhân viên đang làm việc.");
         if (!request.Passed || request.CustomerId == Guid.Empty || request.BrandId == Guid.Empty || request.CategoryId == Guid.Empty ||
             string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 200 || string.IsNullOrWhiteSpace(request.Size) || request.Size.Trim().Length > 30 ||
-            string.IsNullOrWhiteSpace(request.InspectionNotes) || request.InspectionNotes.Trim().Length > 1000 || request.Description?.Length > 2000 || request.ConditionPercentage is < 0 or > 100)
+            string.IsNullOrWhiteSpace(request.InspectionNotes) || request.InspectionNotes.Trim().Length > 1000 || request.Description?.Length > 2000 || request.Material?.Length > 100 || request.ConditionPercentage is < 0 or > 100)
             return Invalid<BuyoutInspectionResponse>("Cần kết quả kiểm định đạt và thông tin sản phẩm hợp lệ.");
         var customerName = await db.CustomerProfiles.Where(c => c.Id == request.CustomerId && c.Status == CustomerStatus.Active && (c.Account.Status == AccountStatus.Active || c.Account.Status == AccountStatus.PendingActivation) && c.Account.AccountType == AccountType.Customer).Select(c => c.Account.FullName).SingleOrDefaultAsync(ct);
         if (customerName is null)
@@ -75,10 +75,10 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         var categoryName = await db.Categories.Where(c => c.Id == request.CategoryId && c.IsActive).Select(c => c.Name).SingleOrDefaultAsync(ct);
         if (brandName is null || categoryName is null)
             return Invalid<BuyoutInspectionResponse>("Thương hiệu và danh mục phải đang hoạt động.");
-        var i = new BuyoutInspection { CustomerId = request.CustomerId, InspectedByEmployeeId = actor, Name = request.Name.Trim(), Size = request.Size.Trim(), Description = request.Description?.Trim(), ConditionPercentage = request.ConditionPercentage, BrandId = request.BrandId, CategoryId = request.CategoryId, InspectionNotes = request.InspectionNotes.Trim(), CreatedAt = clock.GetUtcNow() };
+        var i = new BuyoutInspection { CustomerId = request.CustomerId, InspectedByEmployeeId = actor, Name = request.Name.Trim(), Size = request.Size.Trim(), Material = string.IsNullOrWhiteSpace(request.Material) ? null : request.Material.Trim(), Description = request.Description?.Trim(), ConditionPercentage = request.ConditionPercentage, BrandId = request.BrandId, CategoryId = request.CategoryId, InspectionNotes = request.InspectionNotes.Trim(), CreatedAt = clock.GetUtcNow() };
         db.BuyoutInspections.Add(i);
         await db.SaveChangesAsync(ct);
-        return Result.Success(new BuyoutInspectionResponse(i.Id, i.CustomerId, i.Name, i.Size, i.Description, i.ConditionPercentage, i.BrandId, i.CategoryId, i.InspectionNotes, i.InspectedByEmployeeId, i.CreatedAt, true, customerName, brandName, categoryName));
+        return Result.Success(new BuyoutInspectionResponse(i.Id, i.CustomerId, i.Name, i.Size, i.Description, i.ConditionPercentage, i.BrandId, i.CategoryId, i.InspectionNotes, i.InspectedByEmployeeId, i.CreatedAt, true, customerName, brandName, categoryName, i.Material));
     }
 
     public async Task<Result<IReadOnlyList<BuyoutInspectionResponse>>> ListInspectionsAsync(Guid? customerId, CancellationToken ct)
@@ -88,7 +88,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         var result = await query.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id)
             .Select(i => new BuyoutInspectionResponse(i.Id, i.CustomerId, i.Name, i.Size, i.Description, i.ConditionPercentage,
                 i.BrandId, i.CategoryId, i.InspectionNotes, i.InspectedByEmployeeId, i.CreatedAt,
-                !db.BuyoutProposalItems.Any(p => p.InspectionId == i.Id && p.IsActive), i.Customer.Account.FullName, i.Brand.Name, i.Category.Name)).ToListAsync(ct);
+                !db.BuyoutProposalItems.Any(p => p.InspectionId == i.Id && p.IsActive), i.Customer.Account.FullName, i.Brand.Name, i.Category.Name, i.Material)).ToListAsync(ct);
         return Result.Success<IReadOnlyList<BuyoutInspectionResponse>>(result);
     }
 
@@ -244,7 +244,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         if (!await db.StorageLocations.AnyAsync(l => l.Id == request.StorageLocationId && l.IsActive, ct) || !item.Inspection.Brand.IsActive || !item.Inspection.Category.IsActive)
             return Invalid<BuyoutResponse>("Vị trí kho, thương hiệu và danh mục phải đang hoạt động.");
         var now = clock.GetUtcNow();
-        var product = new Product { Name = item.Inspection.Name, Size = item.Inspection.Size, Description = item.Inspection.Description, ConditionPercentage = item.Inspection.ConditionPercentage, BrandId = item.Inspection.BrandId, CategoryId = item.Inspection.CategoryId, StorageLocationId = request.StorageLocationId, ApprovalStatus = ProductApprovalStatus.Approved };
+        var product = new Product { Name = item.Inspection.Name, Size = item.Inspection.Size, Material = item.Inspection.Material, Description = item.Inspection.Description, ConditionPercentage = item.Inspection.ConditionPercentage, BrandId = item.Inspection.BrandId, CategoryId = item.Inspection.CategoryId, StorageLocationId = request.StorageLocationId, ApprovalStatus = ProductApprovalStatus.Approved };
         product.AssignBuyoutTerms(b.Id, item.ListedPrice, b.TotalPurchasePrice);
         product.OfferForSale();
         b.PaidAt = now; b.PaidByEmployeeId = actor; b.Version = Guid.NewGuid();
@@ -270,7 +270,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         .Include(i => i.Buyout).ThenInclude(b => b.Products);
     private Task<bool> EmployeeActive(Guid actor, CancellationToken ct) => db.EmployeeProfiles.AnyAsync(e => e.Id == actor && e.Status == EmployeeStatus.Working && e.Account.Status == AccountStatus.Active && e.Account.AccountType == AccountType.Internal, ct);
     private static bool Money(decimal value) => value >= 0 && value <= MaxMoney && decimal.Round(value, 2) == value;
-    private static BuyoutResponse Map(Buyout b, BuyoutProposalItem i, Product? p) => new(b.Id, b.BuyoutNumber, b.CustomerId, i.InspectionId, b.CreatedByEmployeeId, b.ApprovedByEmployeeId, b.PaidAt.HasValue ? "Paid" : b.Status.ToString(), b.TotalPurchasePrice, i.ListedPrice, b.Version, b.CreatedAt, b.PaidAt, b.PaidByEmployeeId, b.RejectionReason, p?.Id, p?.Barcode, new BuyoutInspectionSnapshot(i.Inspection.Id, i.Inspection.CustomerId, i.Inspection.Name, i.Inspection.Size, i.Inspection.Description, i.Inspection.ConditionPercentage, i.Inspection.BrandId, i.Inspection.CategoryId, i.Inspection.InspectionNotes, i.Inspection.InspectedByEmployeeId, i.Inspection.CreatedAt, i.Inspection.Brand.Name, i.Inspection.Category.Name), i.Inspection.Customer.Account.FullName, b.IsAutoApproved, b.ApprovalDecisionReason, b.AppliedApprovalThreshold, b.ApprovalConfigurationVersion, b.ApprovalDecidedAt);
+    private static BuyoutResponse Map(Buyout b, BuyoutProposalItem i, Product? p) => new(b.Id, b.BuyoutNumber, b.CustomerId, i.InspectionId, b.CreatedByEmployeeId, b.ApprovedByEmployeeId, b.PaidAt.HasValue ? "Paid" : b.Status.ToString(), b.TotalPurchasePrice, i.ListedPrice, b.Version, b.CreatedAt, b.PaidAt, b.PaidByEmployeeId, b.RejectionReason, p?.Id, p?.Barcode, new BuyoutInspectionSnapshot(i.Inspection.Id, i.Inspection.CustomerId, i.Inspection.Name, i.Inspection.Size, i.Inspection.Description, i.Inspection.ConditionPercentage, i.Inspection.BrandId, i.Inspection.CategoryId, i.Inspection.InspectionNotes, i.Inspection.InspectedByEmployeeId, i.Inspection.CreatedAt, i.Inspection.Brand.Name, i.Inspection.Category.Name, i.Inspection.Material), i.Inspection.Customer.Account.FullName, b.IsAutoApproved, b.ApprovalDecisionReason, b.AppliedApprovalThreshold, b.ApprovalConfigurationVersion, b.ApprovalDecidedAt);
     private static Result<T> Invalid<T>(string message) => Result.Failure<T>(ApplicationError.Validation("BUYOUT.INVALID", message));
     private static Result<T> Conflict<T>(string message) => Result.Failure<T>(ApplicationError.Conflict("BUYOUT.CONFLICT", message));
     private static Result<T> Missing<T>() => Result.Failure<T>(ApplicationError.NotFound("BUYOUT.NOT_FOUND", "Không tìm thấy phiếu thu mua hoặc bản kiểm định."));
