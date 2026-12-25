@@ -22,9 +22,26 @@ public static class ContractPdfRenderer
     };
     private sealed class FontResolver : IFontResolver
     {
-        public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic) => new(isBold ? "noto-bold" : "noto-regular");
+        // Phông có sẵn trên máy chủ: Windows dùng Times New Roman/Arial, Linux dùng bộ Liberation cùng kích thước chữ (cài trong Dockerfile).
+        private static readonly string[] Folders = [Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "/usr/share/fonts/truetype/liberation"];
+        private static readonly string[] Styles = ["-Regular", "-Bold", "-Italic", "-BoldItalic"];
+        private static readonly string[] WindowsStyles = ["", "bd", "i", "bi"];
+
+        public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic)
+        {
+            var style = (isBold ? 1 : 0) + (isItalic ? 2 : 0);
+            string[] names = familyName switch
+            {
+                "Times New Roman" => [$"times{WindowsStyles[style]}.ttf", $"LiberationSerif{Styles[style]}.ttf"],
+                "Arial" => [$"arial{WindowsStyles[style]}.ttf", $"LiberationSans{Styles[style]}.ttf"],
+                _ => []
+            };
+            var path = Folders.Where(folder => folder.Length > 0).SelectMany(folder => names.Select(name => Path.Combine(folder, name))).FirstOrDefault(File.Exists);
+            return path is null ? new(isBold ? "noto-bold" : "noto-regular", false, isItalic) : new(path);
+        }
         public byte[] GetFont(string faceName)
         {
+            if (Path.IsPathRooted(faceName)) return File.ReadAllBytes(faceName);
             var name = faceName == "noto-bold" ? "NotoSans-Bold.ttf" : "NotoSans-Regular.ttf";
             using var stream = typeof(ContractPdfRenderer).Assembly.GetManifestResourceStream($"OCS.Api.Assets.Fonts.{name}")
                 ?? throw new InvalidOperationException("Không tìm thấy phông chữ PDF.");
@@ -93,228 +110,7 @@ public static class ContractPdfRenderer
         EnsureFontResolver();
         if (template?.PdfBackground is not null)
             return RenderCustom(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template);
-        using var pdf = new PdfDocument();
-        pdf.Info.Title = $"Hợp đồng {contract.ContractNumber}";
-        var regular = new XFont("Noto Sans", 11, XFontStyleEx.Regular);
-        var bold = new XFont("Noto Sans", 11, XFontStyleEx.Bold);
-        var title = new XFont("Noto Sans", 15, XFontStyleEx.Bold);
-        XGraphics? graphics = null;
-        double y = 0;
-        double width = 0;
-        void NewPage()
-        {
-            graphics?.Dispose();
-            var page = pdf.AddPage();
-            graphics = XGraphics.FromPdfPage(page);
-            width = page.Width.Point - 142;
-            y = 70;
-        }
-        void Line(string? input, XFont? font = null)
-        {
-            font ??= regular;
-            foreach (var paragraph in (input ?? "").Normalize(NormalizationForm.FormC).Replace("\r", "").Split('\n'))
-            {
-                var remaining = paragraph.Length == 0 ? " " : paragraph;
-                while (remaining.Length > 0)
-                {
-                    if (y > 770) NewPage();
-                    var length = remaining.Length;
-                    while (length > 1 && graphics!.MeasureString(remaining[..length], font).Width > width) length--;
-                    if (length < remaining.Length)
-                    {
-                        var space = remaining.LastIndexOf(' ', length - 1, length);
-                        if (space > 0) length = space;
-                    }
-                    graphics!.DrawString(remaining[..length], font, XBrushes.Black, new XPoint(85, y));
-                    y += 16;
-                    remaining = remaining[length..].TrimStart();
-                }
-            }
-        }
-        void Terms(string? input)
-        {
-            if (!ContractRichTextTerms.IsRich(input)) { Line(input); return; }
-            var root = ContractRichTextTerms.Parse(input);
-            if (root is null) { Line(ContractRichTextTerms.ToPlainText(input)); return; }
-            var italic = new XFont("Noto Sans", 11, XFontStyleEx.Italic);
-            var x = 85d;
-            void NextLine()
-            {
-                y += 16;
-                if (y > 770) NewPage();
-                x = 85;
-            }
-            void Write(string value, bool strong = false, bool emphasis = false, bool underline = false)
-            {
-                var font = strong ? bold : emphasis ? italic : regular;
-                foreach (Match match in Regex.Matches(value, @"\S+|\s+"))
-                {
-                    var token = match.Value;
-                    if (string.IsNullOrWhiteSpace(token))
-                    {
-                        if (token.Contains('\n')) NextLine();
-                        else x += graphics!.MeasureString(token, font).Width;
-                        continue;
-                    }
-                    var tokenWidth = graphics!.MeasureString(token, font).Width;
-                    if (x > 85 && x + tokenWidth > 85 + width) NextLine();
-                    graphics!.DrawString(token, font, XBrushes.Black, new XPoint(x, y));
-                    if (underline) graphics.DrawLine(XPens.Black, x, y + 2, x + tokenWidth, y + 2);
-                    x += tokenWidth;
-                }
-            }
-            void Inline(XNode node, bool strong = false, bool emphasis = false, bool underline = false)
-            {
-                if (node is XText text) { Write(text.Value, strong, emphasis, underline); return; }
-                if (node is not XElement element) return;
-                var tag = element.Name.LocalName;
-                if (tag == "br") { NextLine(); return; }
-                foreach (var child in element.Nodes()) Inline(child, strong || tag == "strong", emphasis || tag == "em", underline || tag == "u");
-            }
-            foreach (var node in root.Nodes())
-            {
-                if (node is XElement block && block.Name.LocalName is "ul" or "ol")
-                {
-                    var number = 1;
-                    foreach (var item in block.Elements("li"))
-                    {
-                        Write(block.Name.LocalName == "ol" ? $"{number++}. " : "• ");
-                        foreach (var child in item.Nodes()) Inline(child);
-                        NextLine();
-                    }
-                }
-                else if (node is XElement paragraph && paragraph.Name.LocalName == "p")
-                {
-                    foreach (var child in paragraph.Nodes()) Inline(child);
-                    NextLine();
-                }
-                else { Inline(node); NextLine(); }
-            }
-        }
-        void ProductsTable()
-        {
-            // Rows may span pages; repeat the table heading without dropping long descriptions.
-            var tableFont = new XFont("Noto Sans", 8, XFontStyleEx.Regular);
-            var tableBold = new XFont("Noto Sans", 8, XFontStyleEx.Bold);
-            var pen = new XPen(XColor.FromArgb(185, 185, 185), 0.5);
-            var headerBrush = new XSolidBrush(XColor.FromArgb(242, 242, 242));
-            var columns = new[] { 25d, width - 238d, 55d, 95d, 63d };
-            var headings = new[] { "STT", "Sản phẩm / thông tin", "Độ mới", "Giá bán (đ)", "Hoa hồng" };
-            List<string> Wrap(string? content, double columnWidth)
-            {
-                var lines = new List<string>();
-                foreach (var paragraph in (content ?? "").Normalize(NormalizationForm.FormC).Replace("\r", "").Split('\n'))
-                {
-                    var remaining = paragraph.Length == 0 ? " " : paragraph;
-                    while (remaining.Length > 0)
-                    {
-                        var low = 1;
-                        var boundaries = StringInfo.ParseCombiningCharacters(remaining);
-                        var high = boundaries.Length;
-                        while (low < high)
-                        {
-                            var middle = low + (high - low + 1) / 2;
-                            var end = middle == boundaries.Length ? remaining.Length : boundaries[middle];
-                            if (graphics!.MeasureString(remaining[..end], tableFont).Width <= columnWidth - 8) low = middle;
-                            else high = middle - 1;
-                        }
-                        var length = low == boundaries.Length ? remaining.Length : boundaries[low];
-                        if (length < remaining.Length) { var space = remaining.LastIndexOf(' ', length - 1, length); if (space > 0) length = space; }
-                        lines.Add(remaining[..length]);
-                        remaining = remaining[length..].TrimStart();
-                    }
-                }
-                return lines;
-            }
-            void Header()
-            {
-                if (y > 730) NewPage();
-                var top = y - 10;
-                var x = 85d;
-                for (var column = 0; column < columns.Length; column++)
-                {
-                    graphics!.DrawRectangle(pen, headerBrush, new XRect(x, top, columns[column], 24));
-                    graphics.DrawString(headings[column], tableBold, XBrushes.Black, new XPoint(x + 4, top + 15));
-                    x += columns[column];
-                }
-                y = top + 24;
-            }
-            Header();
-            for (var index = 0; index < products.Count; index++)
-            {
-                var item = products[index]; var p = item.Product;
-                var detail = $"{p.Name}\nMã: {p.Barcode}\n{item.Brand} | {item.Category} | Cỡ: {p.Size}\nMô tả: {Value(p.Description)}";
-                var price = p.ListedPrice.ToString(p.ListedPrice == decimal.Truncate(p.ListedPrice) ? "N0" : "N2", CultureInfo.GetCultureInfo("vi-VN"));
-                var values = new[] { (index + 1).ToString(CultureInfo.InvariantCulture), detail, $"{p.ConditionPercentage}%", price, $"{p.AgreedCommissionRate:0.##}%" };
-                var cellLines = values.Select((value, column) => Wrap(value, columns[column])).ToArray();
-                var lineCount = cellLines.Max(lines => lines.Count);
-                for (var offset = 0; offset < lineCount;)
-                {
-                    var availableLines = (int)((770 - y - 8) / 12);
-                    if (availableLines < 1) { NewPage(); Header(); continue; }
-                    var count = Math.Min(availableLines, lineCount - offset);
-                    var height = count * 12 + 8;
-                    var x = 85d;
-                    for (var column = 0; column < columns.Length; column++)
-                    {
-                        graphics!.DrawRectangle(pen, x, y, columns[column], height);
-                        for (var line = 0; line < count && offset + line < cellLines[column].Count; line++)
-                            graphics.DrawString(cellLines[column][offset + line], tableFont, XBrushes.Black, new XPoint(x + 4, y + 12 + line * 12));
-                        x += columns[column];
-                    }
-                    y += height;
-                    offset += count;
-                }
-            }
-            y += 16;
-        }
-        static string Value(string? s) => string.IsNullOrWhiteSpace(s) ? "Chưa cung cấp" : s.Trim();
-        static string Date(DateTimeOffset date) => date.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
-        NewPage();
-        template ??= new ContractTemplate();
-        var heading = new XFont("Noto Sans", 11, XFontStyleEx.Bold);
-        graphics!.DrawString("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", heading, XBrushes.Black, new XRect(85, y - 12, width, 18), XStringFormats.TopCenter);
-        y += 18;
-        graphics.DrawString("Độc lập - Tự do - Hạnh phúc", heading, XBrushes.Black, new XRect(85, y - 12, width, 18), XStringFormats.TopCenter);
-        y += 25;
-        if (!string.IsNullOrWhiteSpace(template.OrganizationName)) Line(template.OrganizationName, bold);
-        Line(template.Title, title);
-        if (!string.IsNullOrWhiteSpace(template.HeaderText)) Line(template.HeaderText);
-        if (preview) Line("BẢN XEM TRƯỚC - CHƯA LƯU HỢP ĐỒNG", bold);
-        if (signature is null) Line("BẢN DỰ THẢO - CHƯA PHÊ DUYỆT", bold);
-        Line($"Mã hợp đồng: {contract.ContractNumber}");
-        Line($"Ngày ký theo thông tin nhập: {Date(contract.SignedAt)}");
-        Line($"Ngày kết thúc: {Date(contract.EndsAt)}");
-        Line($"Xử lý khi hết hạn: {(contract.ExpiryHandling == OCS.Api.Consts.ExpiryHandling.Return ? "Trả lại khách hàng" : "Quyên góp")}");
-        Line("NHÂN VIÊN LẬP HỢP ĐỒNG", bold);
-        Line($"Họ tên: {Value(employeeName)} | Chức vụ: {Value(employeeTitle)} | Số điện thoại: {Value(employeePhone)}");
-        Line("THÔNG TIN KHÁCH HÀNG VÀ NHẬN TIỀN", bold);
-        Line($"Họ tên: {Value(contract.CustomerNameSnapshot)} | Số điện thoại: {Value(contract.CustomerPhoneSnapshot)}");
-        Line($"Email: {Value(contract.CustomerEmailSnapshot)} | CCCD / giấy tờ: {Value(contract.CustomerIdentitySnapshot)}");
-        Line($"Địa chỉ: {Value(contract.CustomerAddressSnapshot)}");
-        Line($"Mã ngân hàng: {Value(contract.BankCodeSnapshot)} | Số tài khoản: {Value(contract.BankAccountNumberSnapshot)}");
-        Line($"Tên chủ tài khoản: {Value(contract.BankAccountHolderSnapshot)}");
-        Line("DANH SÁCH SẢN PHẨM", bold);
-        if (products.Count == 0) Line("Chưa có sản phẩm.");
-        else ProductsTable();
-        Line("ĐIỀU KHOẢN ĐƯỢC NHẬP", bold);
-        Terms(string.IsNullOrWhiteSpace(terms) ? "Chưa có nội dung điều khoản được cung cấp." : terms);
-        Line("CHỮ KÝ KHÁCH HÀNG", bold);
-        if (signature is null) Line("Chưa có ảnh chữ ký.");
-        else
-        {
-            if (y > 680) NewPage();
-            using var signatureStream = new MemoryStream(signature);
-            using var image = XImage.FromStream(signatureStream);
-            var scale = Math.Min(180.0 / image.PixelWidth, 90.0 / image.PixelHeight);
-            graphics!.DrawImage(image, 85, y, image.PixelWidth * scale, image.PixelHeight * scale);
-            y += image.PixelHeight * scale + 8;
-        }
-        if (!string.IsNullOrWhiteSpace(template.FooterText)) Line(template.FooterText);
-        graphics?.Dispose();
-        using var output = new MemoryStream();
-        pdf.Save(output, false);
-        return output.ToArray();
+        return ContractPdfDocument.Render(contract, employeeName, employeeTitle, employeePhone, products, terms, signature, preview, template ?? new ContractTemplate());
     }
 
     private static byte[] RenderCustom(ConsignmentContract contract, string employeeName, string employeeTitle, string employeePhone,

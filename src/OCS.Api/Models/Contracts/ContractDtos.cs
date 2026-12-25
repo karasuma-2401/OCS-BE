@@ -148,4 +148,5 @@ public sealed record ContractDetailDto(
     string? Title = null,
     string? OrganizationName = null,
     string? HeaderText = null,
-    string? FooterText = null, decimal? EarlyWithdrawalFeeRate = null);
+    string? FooterText = null, decimal? EarlyWithdrawalFeeRate = null,
+    ContractLayout? Layout = null);
