@@ -46,6 +46,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
     public DbSet<ContractTemplate> ContractTemplates => Set<ContractTemplate>();
+    public DbSet<ContractField> ContractFields => Set<ContractField>();
+    public DbSet<ContractSampleValue> ContractSampleValues => Set<ContractSampleValue>();
     public DbSet<WordDocumentTemplate> WordDocumentTemplates => Set<WordDocumentTemplate>();
     public DbSet<ContractTermsRequest> ContractTermsRequests => Set<ContractTermsRequest>();
     public DbSet<ConsignmentDocument> ConsignmentDocuments => Set<ConsignmentDocument>();

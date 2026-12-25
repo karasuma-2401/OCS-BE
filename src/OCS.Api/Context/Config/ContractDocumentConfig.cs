@@ -12,7 +12,8 @@ public sealed class ContractDocumentConfig : IEntityTypeConfiguration<ContractDo
         builder.HasOne(x => x.Contract).WithOne().HasForeignKey<ContractDocument>(x => x.ContractId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.Content).IsRequired();
         builder.Property(x => x.SignatureContentType).HasMaxLength(20);
-        builder.Property(x => x.Terms).HasMaxLength(6000);
+        builder.Property(x => x.EmployeeSignatureContentType).HasMaxLength(20);
+        builder.Property(x => x.Terms).HasMaxLength(OCS.Api.Services.ContractTermsFormatter.MaxPersistedTermsLength);
         builder.Property(x => x.TemplateVersion).HasMaxLength(40).IsRequired();
     }
 }

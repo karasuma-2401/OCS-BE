@@ -173,6 +173,7 @@ public sealed class ContractPdfController(IContractService contracts, IAuthoriza
             } : null,
             signature = document?.SignatureContent is null || document.SignatureContentType is null ? null : new { contentType = document.SignatureContentType, data = Convert.ToBase64String(document.SignatureContent) },
             customerSignatureDataUrl = document?.SignatureContent is null || document.SignatureContentType is null ? null : $"data:{document.SignatureContentType};base64,{Convert.ToBase64String(document.SignatureContent)}",
+            employeeSignature = document?.EmployeeSignatureContent is null || document.EmployeeSignatureContentType is null ? null : new { contentType = document.EmployeeSignatureContentType, data = Convert.ToBase64String(document.EmployeeSignatureContent) },
             products = template is { } snapshot && (snapshot.TryGetProperty("products", out var snapshotProducts) || snapshot.TryGetProperty("Products", out snapshotProducts)) && snapshotProducts.ValueKind == System.Text.Json.JsonValueKind.Array ? (object)snapshotProducts : contract.Products.Where(x => x.ApprovalStatus != ProductApprovalStatus.Rejected).OrderBy(x => x.CreatedAt).Select(x => new
             {
                 id = x.Id,

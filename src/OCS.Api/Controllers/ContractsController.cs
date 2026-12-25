@@ -85,7 +85,7 @@ public sealed class ContractsController(IContractService contracts, IAuthorizati
     [HttpGet("template")]
     public async Task<ActionResult<ContractTemplateResponse>> Template([FromServices] IContractTemplateService templates, CancellationToken cancellationToken)
     {
-        return Ok((await templates.GetAsync(cancellationToken)) with { PdfBase64 = null, FieldMappings = [] });
+        return Ok((await templates.GetForSigningAsync(cancellationToken)) with { PdfBase64 = null, FieldMappings = [] });
     }
 
     /// <summary>Tra cứu hồ sơ khách theo số điện thoại chính xác.</summary>

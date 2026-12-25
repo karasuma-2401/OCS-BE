@@ -19,7 +19,7 @@ public sealed class ContractServiceTests
         Assert.True(ContractRichTextTerms.IsRich(rich));
         Assert.NotNull(ContractRichTextTerms.Parse(rich));
         Assert.Equal("1. BÊN A bảo quản.\n- Điều kiện tốt", ContractRichTextTerms.ToPlainText(rich).Replace("\r\n", "\n"));
-        var effective = ContractTermsFormatter.BuildEffectiveTerms(rich, 10, isCustomApprovedTerms: false);
+        var effective = ContractTermsFormatter.BuildEffectiveTerms(rich, 10);
         Assert.True(effective.IsSuccess, effective.Error?.Message);
         Assert.StartsWith(ContractRichTextTerms.Prefix, effective.Data);
         Assert.Contains("<strong>BÊN A</strong>", effective.Data);

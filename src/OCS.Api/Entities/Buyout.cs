@@ -19,6 +19,8 @@ public sealed class Buyout : BaseEntity
     public decimal TotalPurchasePrice { get; set; }
     public byte[]? SignatureContent { get; set; }
     public string? SignatureContentType { get; set; }
+    public byte[]? EmployeeSignatureContent { get; set; }
+    public string? EmployeeSignatureContentType { get; set; }
 
     public Guid Version { get; set; } = Guid.NewGuid();
     public DateTimeOffset? PaidAt { get; set; }

@@ -120,6 +120,53 @@ public sealed class SystemConfigAndAuditLogTests
     }
 
     [Fact]
+    public async Task ContractDefaultsAreSharedWithSystemConfigAndLeaveOtherParametersAlone()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var service = new SystemConfigService(db);
+        var initial = await service.GetContractDefaultsAsync(default);
+        Assert.Equal((30, "Return"), (initial.ConsignmentDurationDays, initial.ExpiryHandling));
+        Assert.False((await service.UpdateContractDefaultsAsync(new(0, "Return", initial.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateContractDefaultsAsync(new(30, "Keep", initial.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateContractDefaultsAsync(new(45, "Donate", "cu"), default)).IsSuccess);
+
+        var saved = (await service.UpdateContractDefaultsAsync(new(45, "Donate", initial.Version), default)).Data!;
+        Assert.Equal((45, "Donate"), (saved.ConsignmentDurationDays, saved.ExpiryHandling));
+        Assert.Equal(2, await db.SystemParameters.CountAsync());
+
+        // Lưu cấu hình hệ thống không làm mất cách xử lý khi hết hạn.
+        var config = (await service.GetAsync(default)).Data!;
+        Assert.Equal(45, config.ConsignmentDurationDays);
+        var updated = await service.UpdateAsync(new UpdateSystemConfigRequest(60, config.CommissionTierRates, 12m, 48, config.Version), default);
+        Assert.True(updated.IsSuccess);
+        var after = await service.GetContractDefaultsAsync(default);
+        Assert.Equal((60, "Donate"), (after.ConsignmentDurationDays, after.ExpiryHandling));
+
+        // Trang tiếp nhận đọc đúng các giá trị vừa lưu.
+        var reception = (await service.GetReceptionDefaultsAsync(default)).Data!;
+        Assert.Equal((60, "Donate"), (reception.ConsignmentDurationDays, reception.ExpiryHandling));
+    }
+
+    [Theory]
+    [InlineData("Admin", 45, HttpStatusCode.OK)]
+    [InlineData("Manager", 45, HttpStatusCode.Forbidden)]
+    [InlineData("Manager", 30, HttpStatusCode.OK)]
+    [InlineData("Staff", 30, HttpStatusCode.Forbidden)]
+    public async Task ContractDefaultsKeepTheDurationForSystemSettingEditors(string role, int days, HttpStatusCode expected)
+    {
+        await using var factory = CreateFactory();
+        await using (var scope = factory.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreatedAsync();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Add("X-Test-Bypass-Csrf", "true");
+        client.DefaultRequestHeaders.Add("X-Test-Role", role);
+        using var read = await client.GetAsync("/api/contract-defaults");
+        var version = role == "Staff" ? "" : (await read.Content.ReadFromJsonAsync<ContractDefaultsDto>())!.Version;
+        using var saved = await client.PutAsJsonAsync("/api/contract-defaults", new UpdateContractDefaultsRequest(days, "Donate", version));
+        Assert.Equal(expected, saved.StatusCode);
+    }
+
+    [Fact]
     public async Task AuditLogsSuppressNotificationReadNoiseAndSupportSummaryAndRelatedCorrelationQueries()
     {
         var adminId = Guid.NewGuid();
@@ -225,34 +272,7 @@ public sealed class SystemConfigAndAuditLogTests
         Assert.DoesNotContain(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Manager"));
         Assert.DoesNotContain(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Staff"));
 
-        var databaseName = Guid.NewGuid().ToString();
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureLogging(logging => logging.ClearProviders());
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:DefaultConnection"] = "",
-                ["Redis:ConnectionString"] = "",
-                ["R2:ServiceUrl"] = "",
-                ["Jwt:Issuer"] = "test",
-                ["Jwt:Audience"] = "test",
-                ["Jwt:Key"] = "test-only-key-with-at-least-32-bytes"
-            }));
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<DbContextOptions<AppDbContext>>();
-                services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
-                services.RemoveAll<AppDbContext>();
-                services.AddDbContext<AppDbContext>(options => options.UseInMemoryDatabase(databaseName));
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = "CfgTest";
-                    options.DefaultChallengeScheme = "CfgTest";
-                    options.DefaultForbidScheme = "CfgTest";
-                }).AddScheme<AuthenticationSchemeOptions, RoleHeaderAuthHandler>("CfgTest", _ => { });
-            });
-        });
+        await using var factory = CreateFactory();
 
         var managerId = Guid.NewGuid();
         var adminId = Guid.NewGuid();
@@ -381,6 +401,7 @@ public sealed class SystemConfigAndAuditLogTests
             var options = await contractService.GetOptionsAsync(default);
             Assert.Equal(45, options.DefaultTermDays);
             Assert.Equal(8m, options.DefaultEarlyWithdrawalFeeRate);
+            Assert.Equal("Return", options.DefaultExpiryHandling);
             Assert.Equal(12m, Assert.Single(options.Brands, b => b.Id == brand.Id).CommissionRate);
             Assert.Equal(19m, Assert.Single(options.Brands, b => b.Id == customBrand.Id).CommissionRate);
         }
@@ -392,34 +413,34 @@ public sealed class SystemConfigAndAuditLogTests
         var mismatch = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản riêng có tỷ lệ phí rút sớm 15% trên hợp đồng.",
             8m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.False(mismatch.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_FEE_RATE_MISMATCH", mismatch.Error!.Code);
 
         var matching = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản riêng có tỷ lệ phí rút sớm 8% trên hợp đồng.",
             8m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.True(matching.IsSuccess);
 
         var tooLong = ContractTermsFormatter.BuildEffectiveTerms(
-            new string('a', 5950),
+            new string('a', ContractTermsFormatter.MaxPersistedTermsLength - 50),
             8m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.False(tooLong.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_TOO_LONG", tooLong.Error!.Code);
 
         var legacyCustom = ContractTermsFormatter.BuildEffectiveTerms(
             "Phí rút hàng sớm bằng giá niêm yết nhân với tỷ lệ hoa hồng đã thỏa thuận.",
             8m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.False(legacyCustom.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_FEE_RATE_MISMATCH", legacyCustom.Error!.Code);
 
         var legacyTemplate = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản chung.\nPhí rút hàng sớm của mỗi sản phẩm bằng giá niêm yết nhân với tỷ lệ hoa hồng đã thỏa thuận.",
             8m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(legacyTemplate.IsSuccess);
         Assert.DoesNotContain("hoa hồng", legacyTemplate.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("tỷ lệ phí rút sớm 8% trên hợp đồng", legacyTemplate.Data!);
@@ -427,7 +448,7 @@ public sealed class SystemConfigAndAuditLogTests
         var staticTemplateMismatch = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản chung.\nPhí rút sớm 15% giá niêm yết.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(staticTemplateMismatch.IsSuccess);
         Assert.DoesNotContain("15%", staticTemplateMismatch.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("10%", staticTemplateMismatch.Data!);
@@ -435,28 +456,28 @@ public sealed class SystemConfigAndAuditLogTests
         var staticTemplateSameRate = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản chung.\nPhí rút hàng sớm 10%.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(staticTemplateSameRate.IsSuccess);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(staticTemplateSameRate.Data!, @"10%"));
 
         var customStaticMismatch = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản riêng có phí rút sớm 15%.",
             8m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.False(customStaticMismatch.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_FEE_RATE_MISMATCH", customStaticMismatch.Error!.Code);
 
         var customNumberBeforeKeyword = ContractTermsFormatter.BuildEffectiveTerms(
             "Khách chịu phí 15% khi rút hàng sớm.",
             10m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.False(customNumberBeforeKeyword.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_FEE_RATE_MISMATCH", customNumberBeforeKeyword.Error!.Code);
 
         var templateNumberBeforeKeyword = ContractTermsFormatter.BuildEffectiveTerms(
             "Điều khoản chung.\nKhách chịu phí 15% khi rút hàng sớm.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(templateNumberBeforeKeyword.IsSuccess);
         Assert.DoesNotContain("15%", templateNumberBeforeKeyword.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("10%", templateNumberBeforeKeyword.Data!);
@@ -464,7 +485,7 @@ public sealed class SystemConfigAndAuditLogTests
         var multiClauseTemplate = ContractTermsFormatter.BuildEffectiveTerms(
             "Rút hàng sớm chịu phí 15% và phải báo trước 3 ngày.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(multiClauseTemplate.IsSuccess);
         Assert.DoesNotContain("15%", multiClauseTemplate.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("10%", multiClauseTemplate.Data!);
@@ -473,7 +494,7 @@ public sealed class SystemConfigAndAuditLogTests
         var multiClauseLegacyTemplate = ContractTermsFormatter.BuildEffectiveTerms(
             "Rút hàng sớm chịu phí theo tỷ lệ hoa hồng đã thỏa thuận và phải báo trước 3 ngày.",
             8m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(multiClauseLegacyTemplate.IsSuccess);
         Assert.DoesNotContain("hoa hồng", multiClauseLegacyTemplate.Data!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("tỷ lệ phí rút sớm 8% trên hợp đồng", multiClauseLegacyTemplate.Data!);
@@ -482,14 +503,14 @@ public sealed class SystemConfigAndAuditLogTests
         var customUnrecognizedFee = ContractTermsFormatter.BuildEffectiveTerms(
             "Phí rút hàng sớm tính theo thỏa thuận riêng.",
             10m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.False(customUnrecognizedFee.IsSuccess);
         Assert.Equal("CONTRACT.TERMS_FEE_RATE_MISMATCH", customUnrecognizedFee.Error!.Code);
 
         var nonFeePercentagePreserved = ContractTermsFormatter.BuildEffectiveTerms(
             "Chỉ được rút khi đã bán 50% sản phẩm.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(nonFeePercentagePreserved.IsSuccess);
         Assert.Contains("50% sản phẩm", nonFeePercentagePreserved.Data!);
         Assert.Contains("tỷ lệ phí rút sớm 10% trên hợp đồng", nonFeePercentagePreserved.Data!);
@@ -497,7 +518,7 @@ public sealed class SystemConfigAndAuditLogTests
         var mixedNonFeeAndFeePercentage = ContractTermsFormatter.BuildEffectiveTerms(
             "Chỉ được rút khi đã bán 50% sản phẩm và chịu phí 15% khi rút hàng sớm.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(mixedNonFeeAndFeePercentage.IsSuccess);
         Assert.Contains("50% sản phẩm", mixedNonFeeAndFeePercentage.Data!);
         Assert.DoesNotContain("15%", mixedNonFeeAndFeePercentage.Data!);
@@ -506,14 +527,14 @@ public sealed class SystemConfigAndAuditLogTests
         var customMixedMatching = ContractTermsFormatter.BuildEffectiveTerms(
             "Chỉ được rút khi đã bán 50% sản phẩm và chịu phí 8% khi rút hàng sớm.",
             8m,
-            isCustomApprovedTerms: true);
+            requireExactRate: true);
         Assert.True(customMixedMatching.IsSuccess);
         Assert.Contains("50% sản phẩm", customMixedMatching.Data!);
 
         var unrelatedFeePercentagePreserved = ContractTermsFormatter.BuildEffectiveTerms(
             "Chỉ được rút hàng sớm khi khách đã thanh toán 50% phí vận chuyển.",
             10m,
-            isCustomApprovedTerms: false);
+            requireExactRate: false);
         Assert.True(unrelatedFeePercentagePreserved.IsSuccess);
         Assert.Contains("50% phí vận chuyển", unrelatedFeePercentagePreserved.Data!);
         Assert.Contains("tỷ lệ phí rút sớm 10% trên hợp đồng", unrelatedFeePercentagePreserved.Data!);
@@ -543,6 +564,38 @@ public sealed class SystemConfigAndAuditLogTests
         var result = await service.CreateAsync(req, employee.Id, default);
         Assert.False(result.IsSuccess);
         Assert.Equal("CONTRACT.SYSTEM_CONFIG_CHANGED", result.Error!.Code);
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureLogging(logging => logging.ClearProviders());
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = "",
+                ["Redis:ConnectionString"] = "",
+                ["R2:ServiceUrl"] = "",
+                ["Jwt:Issuer"] = "test",
+                ["Jwt:Audience"] = "test",
+                ["Jwt:Key"] = "test-only-key-with-at-least-32-bytes"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
+                services.RemoveAll<AppDbContext>();
+                services.AddDbContext<AppDbContext>(options => options.UseInMemoryDatabase(databaseName));
+                services.AddAuthentication(options =>
+                {
+                    options.DefaultAuthenticateScheme = "CfgTest";
+                    options.DefaultChallengeScheme = "CfgTest";
+                    options.DefaultForbidScheme = "CfgTest";
+                }).AddScheme<AuthenticationSchemeOptions, RoleHeaderAuthHandler>("CfgTest", _ => { });
+            });
+        });
     }
 
     private sealed class RoleHeaderAuthHandler(
