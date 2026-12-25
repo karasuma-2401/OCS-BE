@@ -40,8 +40,11 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
                 return Result.Failure<PagedResponse<ExpiryDto>>(ApplicationError.Validation("EXPIRY.TYPE", "Hình thức xử lý không hợp lệ."));
             query = query.Where(x => x.Type == type);
         }
-        if (filter.DeadlineFrom.HasValue) query = query.Where(x => x.CollectionDeadline >= filter.DeadlineFrom);
-        if (filter.DeadlineTo.HasValue) query = query.Where(x => x.CollectionDeadline <= filter.DeadlineTo);
+        // PostgreSQL chỉ nhận mốc thời gian UTC, còn bộ lọc gửi kèm múi giờ Việt Nam.
+        var deadlineFrom = filter.DeadlineFrom?.ToUniversalTime();
+        var deadlineTo = filter.DeadlineTo?.ToUniversalTime();
+        if (deadlineFrom.HasValue) query = query.Where(x => x.CollectionDeadline >= deadlineFrom);
+        if (deadlineTo.HasValue) query = query.Where(x => x.CollectionDeadline <= deadlineTo);
         if (filter.CustomerId.HasValue)
             query = query.Where(x => x.Items.Any(i => i.Product.ConsignmentContract!.CustomerId == filter.CustomerId));
         if (!string.IsNullOrWhiteSpace(filter.CustomerQuery))
