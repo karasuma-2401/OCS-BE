@@ -372,7 +372,7 @@ public sealed class ContractServiceTests
         var document = await db.ContractDocuments.SingleAsync();
         Assert.Equal(Convert.FromBase64String(signature.Data), document.SignatureContent);
         using var snapshot = System.Text.Json.JsonDocument.Parse(document.Content);
-        Assert.Equal("HỢP ĐỒNG KÝ GỬI", snapshot.RootElement.GetProperty("title").GetString());
+        Assert.Equal(ContractTemplateLibrary.Standard().Title, snapshot.RootElement.GetProperty("title").GetString());
     }
 
     [Fact]

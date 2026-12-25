@@ -63,7 +63,8 @@ public sealed class ConsignmentsController(IConsignmentService consignmentServic
             sysConfig.EarlyWithdrawalFeeRate,
             template.Version,
             template.DefaultTermDays,
-            template.DefaultExpiryHandling
+            template.DefaultExpiryHandling,
+            template.Layout
         });
     }
     /// <summary>

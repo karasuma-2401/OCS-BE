@@ -8,9 +8,13 @@ public sealed class ContractTemplateConfig : IEntityTypeConfiguration<ContractTe
 {
     public void Configure(EntityTypeBuilder<ContractTemplate> builder)
     {
-        builder.ToTable("ContractTemplates", table => table.HasCheckConstraint("CK_ContractTemplates_Singleton", "\"Id\" = 1"));
+        builder.ToTable("ContractTemplates");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).ValueGeneratedNever();
+        // Mẫu số 1 có từ trước, nên mã mới bắt đầu từ 2.
+        builder.Property(x => x.Id).UseIdentityByDefaultColumn().HasIdentityOptions(startValue: 2);
+        builder.Property(x => x.Name).HasMaxLength(100).IsRequired().HasDefaultValue("Mẫu hợp đồng ký gửi");
+        builder.Property(x => x.IsActive).HasDefaultValue(false);
+        builder.HasIndex(x => x.IsActive).IsUnique().HasFilter("\"IsActive\"");
         builder.Property(x => x.Title).HasMaxLength(200).IsRequired();
         builder.Property(x => x.OrganizationName).HasMaxLength(200).IsRequired();
         builder.Property(x => x.HeaderText).HasMaxLength(1000).IsRequired();

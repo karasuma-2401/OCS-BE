@@ -9,6 +9,8 @@ public static partial class ContractTermsFormatter
     public const int MaxPersistedTermsLength = 6000;
     public const int MaxTemplateDefaultTermsLength = 5800;
     public const string FeeRatePlaceholder = "{{EARLY_WITHDRAWAL_FEE_RATE}}";
+    /// <summary>Tham số quản lý chèn trong điều khoản, cùng kiểu ngoặc vuông với mẫu Word.</summary>
+    public const string FeeRateToken = "[Tỷ lệ phí rút sớm]";
 
     [GeneratedRegex(@"(?<!\d)\.(?!\d)|\r?\n", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceBoundaryPattern();
@@ -40,10 +42,8 @@ public static partial class ContractTermsFormatter
         var expectedRateText = earlyWithdrawalFeeRate.ToString("0.##", CultureInfo.InvariantCulture);
         var expectedRateRounded = decimal.Round(earlyWithdrawalFeeRate, 2, MidpointRounding.AwayFromZero);
 
-        if (trimmedBase is not null && trimmedBase.Contains(FeeRatePlaceholder, StringComparison.Ordinal))
-        {
-            trimmedBase = trimmedBase.Replace(FeeRatePlaceholder, expectedRateText, StringComparison.Ordinal);
-        }
+        trimmedBase = trimmedBase?.Replace(FeeRatePlaceholder, expectedRateText, StringComparison.Ordinal)
+            .Replace(FeeRateToken, expectedRateText, StringComparison.Ordinal);
 
         if (ContractRichTextTerms.IsRich(trimmedBase))
         {
