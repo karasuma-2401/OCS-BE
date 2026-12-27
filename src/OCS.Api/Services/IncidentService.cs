@@ -11,6 +11,7 @@ namespace OCS.Api.Services;
 
 public sealed class IncidentService(AppDbContext db, TimeProvider clock)
 {
+    private const int ProductSearchLimit = 8;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private IQueryable<IncidentReport> Details() => db.IncidentReports
@@ -18,20 +19,72 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
         .Include(x => x.Product).ThenInclude(x => x.Images)
         .Include(x => x.ApprovedByEmployee).ThenInclude(x => x!.Account);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304", Justification = "EF Core translates ToLower into SQL LOWER.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1311", Justification = "EF Core translates ToLower into SQL LOWER.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1862", Justification = "StringComparison overloads are not translated by EF Core PostgreSQL.")]
     public async Task<Result<IncidentProductLookup>> FindProductAsync(string barcode, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(barcode) || barcode.Trim().Length > 100)
             return Invalid<IncidentProductLookup>("INCIDENT.BARCODE", "Mã sản phẩm không hợp lệ.");
-        var value = barcode.Trim();
+        var value = barcode.Trim().ToLowerInvariant();
         var product = await db.Products.AsNoTracking()
             .Include(x => x.ConsignmentContract).Include(x => x.Images)
-            .SingleOrDefaultAsync(x => x.Barcode == value, ct);
-        if (product is null || product.SourceType != ProductSourceType.Consignment)
-            return NotFound<IncidentProductLookup>("Không tìm thấy sản phẩm ký gửi theo barcode này.");
-        return Result.Success(new IncidentProductLookup(product.Id, product.Barcode, product.Name,
+            .OrderBy(x => x.Barcode)
+            .FirstOrDefaultAsync(x => x.Barcode.ToLower() == value, ct);
+        return product is null
+            ? NotFound<IncidentProductLookup>("Không tìm thấy sản phẩm có mã này.")
+            : Result.Success(MapLookup(product));
+    }
+
+    /// <summary>
+    /// Finds products by barcode, name, contract or consignor. Products that cannot be reported are still
+    /// returned with the reason, so staff can tell them apart from an unknown barcode.
+    /// An empty query suggests products that can be reported.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304", Justification = "EF Core translates ToLower into SQL LOWER.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1311", Justification = "EF Core translates ToLower into SQL LOWER.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1862", Justification = "StringComparison overloads are not translated by EF Core PostgreSQL.")]
+    public async Task<Result<IReadOnlyList<IncidentProductLookup>>> SearchProductsAsync(string? q, CancellationToken ct)
+    {
+        var keyword = q?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (keyword.Length > 100)
+            return Invalid<IReadOnlyList<IncidentProductLookup>>("INCIDENT.QUERY", "Từ khóa tìm kiếm tối đa 100 ký tự.");
+        var products = db.Products.AsNoTracking().Include(x => x.ConsignmentContract).Include(x => x.Images).AsQueryable();
+        products = keyword.Length == 0
+            ? products.Where(x => x.SourceType == ProductSourceType.Consignment && x.Status == ProductStatus.OnSale)
+            : products.Where(x => x.Barcode.ToLower().Contains(keyword) || x.Name.ToLower().Contains(keyword) ||
+                (x.ConsignmentContract != null && (x.ConsignmentContract.ContractNumber.ToLower().Contains(keyword) ||
+                    (x.ConsignmentContract.CustomerNameSnapshot != null && x.ConsignmentContract.CustomerNameSnapshot.ToLower().Contains(keyword)))));
+        var items = await products
+            .OrderByDescending(x => x.Barcode.ToLower() == keyword)
+            .ThenByDescending(x => x.SourceType == ProductSourceType.Consignment && x.Status == ProductStatus.OnSale)
+            .ThenByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
+            .Take(ProductSearchLimit).AsSplitQuery().ToListAsync(ct);
+        return Result.Success<IReadOnlyList<IncidentProductLookup>>(items.Select(MapLookup).ToArray());
+    }
+
+    private static IncidentProductLookup MapLookup(Product product)
+    {
+        var blockReason = product.SourceType != ProductSourceType.Consignment
+            ? $"{product.SourceLabel()}: không thuộc diện bồi thường ký gửi."
+            : product.Status switch
+            {
+                ProductStatus.OnSale => null,
+                ProductStatus.PendingProcessing => "Chưa được đưa lên bán.",
+                ProductStatus.Sold => "Đã bán.",
+                ProductStatus.IncidentPending => "Đang có biên bản chờ xử lý.",
+                ProductStatus.Compensated => "Đã bồi thường.",
+                ProductStatus.Expired => "Đã hết hạn ký gửi.",
+                ProductStatus.Returned => "Đã trả lại khách.",
+                ProductStatus.EarlyWithdrawn => "Khách đã rút trước hạn.",
+                ProductStatus.Donated => "Đã quyên góp.",
+                _ => "Không còn ở trạng thái đang bán."
+            };
+        return new IncidentProductLookup(product.Id, product.Barcode, product.Name,
             product.Status.ToString(), product.AgreedListedPrice ?? product.ListedPrice,
             product.ConsignmentContract?.ContractNumber, product.ConsignmentContract?.CustomerNameSnapshot,
-            product.Images.OrderBy(x => x.SortOrder).Select(x => x.Url).ToArray()));
+            product.Images.OrderBy(x => x.SortOrder).Select(x => x.Url).ToArray(),
+            product.SourceType.ToString(), blockReason is null, blockReason);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304", Justification = "EF Core translates ToLower into SQL LOWER.")]

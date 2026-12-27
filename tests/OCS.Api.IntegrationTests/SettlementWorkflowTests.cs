@@ -153,6 +153,48 @@ public sealed class SettlementWorkflowTests
     }
 
     [Fact]
+    public async Task IncidentProductSearchFindsEveryProductAndExplainsWhyItCannotBeReported()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var brand = new Brand { Name = "Brand", DefaultCommissionRate = 20m };
+        var category = new Category { Name = "Category" };
+        var contract = new ConsignmentContract { ContractNumber = "KG-SEARCH", CustomerNameSnapshot = "Nguyen An", SignedAt = now, EndsAt = now.AddDays(60) };
+        var consigned = new Product { Name = "Blazer", Barcode = "OCS-261227-0001", Size = "M", BrandId = brand.Id, CategoryId = category.Id };
+        consigned.AssignConsignmentTerms(contract.Id, 650000m, brand);
+        consigned.OfferForSale();
+        var pending = new Product { Name = "Jacket", Barcode = "OCS-261227-0002", Size = "M", BrandId = brand.Id, CategoryId = category.Id };
+        pending.AssignConsignmentTerms(contract.Id, 490000m, brand);
+        var store = new Product { Name = "Blazer store", Barcode = "SO-261227-0001", Size = "M", BrandId = brand.Id, CategoryId = category.Id };
+        store.AssignStoreTerms(200000m, 100000m);
+        store.OfferForSale();
+        db.AddRange(brand, category, contract, consigned, pending, store);
+        await db.SaveChangesAsync();
+        var service = new IncidentService(db, new FixedClock(now));
+
+        var exact = (await service.FindProductAsync(" ocs-261227-0001 ", default)).Data!;
+        Assert.Equal(consigned.Id, exact.Id);
+        Assert.True(exact.CanReport);
+        Assert.Null(exact.BlockReason);
+
+        var storeLookup = (await service.FindProductAsync("SO-261227-0001", default)).Data!;
+        Assert.False(storeLookup.CanReport);
+        Assert.Contains("Hàng cửa hàng", storeLookup.BlockReason!);
+        Assert.False((await service.FindProductAsync("OCS-000000-0000", default)).IsSuccess);
+
+        Assert.Equal(2, (await service.SearchProductsAsync("ocs-2612", default)).Data!.Count);
+        var byName = (await service.SearchProductsAsync("blazer", default)).Data!;
+        Assert.Equal([consigned.Id, store.Id], byName.Select(x => x.Id));
+        Assert.Equal(store.Id, (await service.SearchProductsAsync("so-261227-0001", default)).Data![0].Id);
+        Assert.Equal(2, (await service.SearchProductsAsync("nguyen an", default)).Data!.Count);
+        Assert.Equal(consigned.Id, Assert.Single((await service.SearchProductsAsync(null, default)).Data!).Id);
+        Assert.False((await service.SearchProductsAsync(new string('x', 101), default)).IsSuccess);
+        Assert.False((await service.CreateAsync(Guid.NewGuid(),
+            new(store.Id, IncidentType.Damaged, "Rách", ["/api/storage/inspections/1.jpg"]), default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task IncidentApprovalCreatesPendingPayoutAndAllowsInterimCompensationResettlement()
     {
         var now = DateTimeOffset.UtcNow;
