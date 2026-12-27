@@ -19,7 +19,8 @@ public sealed record RequestIncidentRecheckRequest(string Reason);
 
 public sealed record IncidentProductLookup(
     Guid Id, string Barcode, string Name, string Status, decimal ListedPrice,
-    string? ContractNumber, string? CustomerName, IReadOnlyList<string> Images);
+    string? ContractNumber, string? CustomerName, IReadOnlyList<string> Images,
+    string SourceType, bool CanReport, string? BlockReason);
 
 public sealed record IncidentAuditEvent(
     Guid Id, string Action, string? ActorAccountId, string ActorType,

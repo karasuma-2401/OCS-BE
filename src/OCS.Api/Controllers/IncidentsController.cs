@@ -19,6 +19,11 @@ public sealed class IncidentsController(IncidentService incidents) : ControllerB
     public async Task<IActionResult> FindProduct([FromQuery] string barcode, CancellationToken ct) =>
         (await incidents.FindProductAsync(barcode, ct)).ToActionResult(this);
 
+    [HttpGet("products")]
+    [Authorize(Policy = PermissionCatalog.IncidentsRead)]
+    public async Task<IActionResult> SearchProducts([FromQuery] string? q, CancellationToken ct) =>
+        (await incidents.SearchProductsAsync(q, ct)).ToActionResult(this);
+
     [HttpGet]
     [Authorize(Policy = PermissionCatalog.IncidentsRead)]
     public async Task<IActionResult> List([FromQuery] IncidentQuery query, CancellationToken ct) =>
