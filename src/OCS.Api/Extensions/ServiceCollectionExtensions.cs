@@ -176,6 +176,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPaymentGatewayAdapter, VietQrQuickLinkAdapter>();
         services.AddScoped<IVietQrPaymentService, VietQrPaymentService>();
         services.AddScoped<IPosService, PosService>();
+        services.AddSingleton<IRemoteScannerSessionService, RemoteScannerSessionService>();
         services.AddScoped<IAppointmentReminderJob, AppointmentReminderJob>();
         services.AddScoped<DevelopmentDataSeeder>();
         services.AddScoped<ExpiryDemoSeeder>();
