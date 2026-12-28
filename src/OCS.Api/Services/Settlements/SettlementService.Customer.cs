@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
@@ -68,8 +69,31 @@ public sealed partial class SettlementService
         });
 
         await CompleteLinkedIncidentsAndContractsAsync([payout], ct);
+        var pendingNotices = new List<Notification>();
+        var recipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, requireManagerOrAdmin: true, cancellationToken: ct);
+        if (payout.CreatedByEmployeeId is Guid creatorId &&
+            creatorId != customerId &&
+            !recipients.Contains(creatorId) &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, creatorId, ct))
+        {
+            recipients.Add(creatorId);
+        }
+        foreach (var staffId in recipients.Distinct())
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                staffId,
+                "Khách đã xác nhận nhận tiền quyết toán",
+                $"Khách hàng đã xác nhận nhận đủ {payout.TotalAmount:N0} đ cho lệnh chi {payout.PayoutNumber} (hợp đồng {payout.ConsignmentContract.ContractNumber}).",
+                "Payment",
+                "/shop/settlement",
+                now,
+                customerId));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         if (!await PersistAsync(tx, ct))
             return Conflict<PayoutDto>("Lệnh chi đã thay đổi. Vui lòng tải lại trước khi xác nhận nhận tiền.");
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(payout));
     }
 
@@ -111,7 +135,33 @@ public sealed partial class SettlementService
             OccurredAt = now
         });
 
-        return await SavePayoutAsync(payout, ct);
+        var pendingNotices = new List<Notification>();
+        var recipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, requireManagerOrAdmin: true, cancellationToken: ct);
+        if (payout.CreatedByEmployeeId is Guid creatorId &&
+            creatorId != customerId &&
+            !recipients.Contains(creatorId) &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, creatorId, ct))
+        {
+            recipients.Add(creatorId);
+        }
+        foreach (var staffId in recipients.Distinct())
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                staffId,
+                "Khách khiếu nại lệnh chi quyết toán",
+                $"Khách hàng gửi khiếu nại cho lệnh chi {payout.PayoutNumber} ({payout.TotalAmount:N0} đ). Lý do: {payout.DisputeReason}.",
+                "Payment",
+                "/shop/settlement",
+                now,
+                customerId));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
+
+        var saved = await SavePayoutAsync(payout, ct);
+        if (saved.IsSuccess && pendingNotices.Count > 0)
+            await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
+        return saved;
     }
 
     public async Task<Result<PayoutDto>> ResolveDisputeAsync(Guid id, Guid actor, ResolvePayoutDisputeRequest request, CancellationToken ct)
@@ -149,6 +199,23 @@ public sealed partial class SettlementService
             OccurredAt = now
         });
 
-        return await SavePayoutAsync(payout, ct);
+        var pendingNotices = new List<Notification>();
+        if (payout.ConsignmentContract.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                customerId,
+                isResolved ? "Khiếu nại quyết toán đã được giải quyết" : "Khiếu nại quyết toán bị từ chối",
+                $"Cửa hàng đã {(isResolved ? "giải quyết" : "từ chối")} khiếu nại cho lệnh chi {payout.PayoutNumber}. Ghi chú: {payout.DisputeResolutionNote}.",
+                "Payment",
+                "/my-consignments",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
+
+        var saved = await SavePayoutAsync(payout, ct);
+        if (saved.IsSuccess && pendingNotices.Count > 0)
+            await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
+        return saved;
     }
 }

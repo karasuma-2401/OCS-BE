@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OCS.Api.Common;
 using OCS.Api.Configuration;
@@ -23,7 +24,8 @@ public sealed class ConsignmentService(
     INotificationService notificationService,
     IDistributedCache? cache = null,
     IOptions<R2Options>? r2Options = null,
-    IHttpContextAccessor? httpContextAccessor = null) : IConsignmentService
+    IHttpContextAccessor? httpContextAccessor = null,
+    ILogger<ConsignmentService>? logger = null) : IConsignmentService
 {
     private readonly R2Options? _r2Options = r2Options?.Value;
     private readonly IHttpContextAccessor? _httpContextAccessor = httpContextAccessor;
@@ -560,6 +562,7 @@ public sealed class ConsignmentService(
                 await transaction.CommitAsync(cancellationToken);
             }
 
+            dbContext.ChangeTracker.Clear();
             try
             {
                 await notificationService.CreateAsync(new CreateNotificationDto
@@ -567,13 +570,15 @@ public sealed class ConsignmentService(
                     RecipientAccountId = customerId,
                     SenderAccountId = staffId,
                     Title = isBuyout ? "Hoàn tất thu mua sản phẩm" : "Tiếp nhận ký gửi thành công",
-                    Content = $"Phiếu {contractNumber} đã tiếp nhận {approvedCount} sản phẩm đạt chuẩn (Tổng niêm yết: {totalEstimatedValue:N0}đ).",
+                    Content = $"Phiếu {contractNumber} đã tiếp nhận {approvedCount} sản phẩm đạt chuẩn (Tổng niêm yết: {totalEstimatedValue:N0} đ).",
                     Type = NotificationType.System,
-                    Link = "/appointments"
+                    Category = isBuyout ? "Buyout" : "Consignment",
+                    Link = "/my-consignments"
                 }, cancellationToken);
             }
-            catch
+            catch (Exception notifyEx)
             {
+                logger?.LogError(notifyEx, "Failed to send reception notification for contract {ContractNumber} to customer {CustomerId}", contractNumber, customerId);
             }
 
             return Result.Success(new ReceptionContractResponse

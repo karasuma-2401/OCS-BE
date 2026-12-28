@@ -2,16 +2,18 @@ using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Products;
 
 namespace OCS.Api.Services;
 
 public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
-    IConfiguration configuration)
+    IConfiguration configuration, INotificationService? notifications = null)
 {
     private IQueryable<ExpiryProcessing> Details() => db.ExpiryProcessings
         .Include(x => x.Items).ThenInclude(x => x.Product)
@@ -165,11 +167,24 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
             receipt.ReceiptNumber = $"QG-{receipt.Id:N}";
             db.DonationReceipts.Add(receipt);
         }
+        var pendingNotices = new List<Notification>();
         if (item.Items.All(x => x.Product.Status is ProductStatus.Returned or ProductStatus.Donated))
         {
             item.Status = ExpiryProcessingStatus.Completed;
             item.ConfirmedAt = now;
-            if (donate) AddNotification(item, "Cảm ơn bạn đã quyên góp", "Sản phẩm ký gửi của bạn đã được bàn giao quyên góp.", "donated");
+            var contractNumber = selected[0].Product.ConsignmentContract?.ContractNumber ?? string.Empty;
+            if (donate)
+            {
+                AddNotification(pendingNotices, item, "Cảm ơn bạn đã quyên góp",
+                    $"Sản phẩm ký gửi thuộc hợp đồng {contractNumber} đã được bàn giao quyên góp.",
+                    "donated", senderAccountId: actor);
+            }
+            else
+            {
+                AddNotification(pendingNotices, item, "Hoàn tất trả hàng ký gửi hết hạn",
+                    $"Toàn bộ sản phẩm hết hạn của hợp đồng {contractNumber} đã được bàn giao trả lại cho quý khách.",
+                    "returned", senderAccountId: actor);
+            }
         }
         try
         {
@@ -184,6 +199,7 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         {
             return Conflict("Sản phẩm vừa được xử lý ở nơi khác. Vui lòng tải lại phiếu.");
         }
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(item));
     }
 
@@ -209,6 +225,11 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         item.UnclaimedApprovedAt = now;
         item.UnclaimedBasis = request.Basis.Trim();
         item.UpdatedAt = now;
+        var pendingNotices = new List<Notification>();
+        var unclaimedContract = item.Items.FirstOrDefault()?.Product.ConsignmentContract;
+        AddNotification(pendingNotices, item, "Chuyển hàng quá hạn nhận sang quyên góp",
+            $"Hàng hết hạn của hợp đồng {unclaimedContract?.ContractNumber} đã quá hạn nhận lại và được chuyển sang quyên góp theo quy định.",
+            "unclaimed", unclaimedContract, actor);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -222,6 +243,7 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         {
             return Conflict("Phiếu vừa được cập nhật ở nơi khác. Vui lòng tải lại.");
         }
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(item));
     }
 
@@ -263,6 +285,9 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         var existing = await db.ExpiryProcessings.Include(x => x.Items).ThenInclude(x => x.Product)
             .Where(x => x.Items.Any(i => i.Product.ConsignmentContractId != null &&
                 contractIds.Contains(i.Product.ConsignmentContractId.Value))).ToListAsync(ct);
+        var staffRecipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.ExpiryRead, cancellationToken: ct);
+        var pendingNotices = new List<Notification>();
         foreach (var group in products.GroupBy(x => x.ConsignmentContractId!.Value))
         {
             var contract = group.First().ConsignmentContract!;
@@ -277,7 +302,36 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
                 };
                 db.ExpiryProcessings.Add(processing);
                 if (contract.ExpiryHandling == ExpiryHandling.Return)
-                    AddNotification(processing, "Hàng ký gửi đã hết hạn", "Sản phẩm ký gửi của bạn đã hết hạn. Vui lòng liên hệ cửa hàng để nhận lại.", "expired", contract);
+                {
+                    AddNotification(pendingNotices, processing, "Hàng ký gửi đã hết hạn",
+                        $"Sản phẩm ký gửi thuộc hợp đồng {contract.ContractNumber} đã hết hạn. Vui lòng liên hệ cửa hàng để nhận lại.",
+                        "expired", contract);
+                }
+                else
+                {
+                    AddNotification(pendingNotices, processing, "Hàng ký gửi đã hết hạn",
+                        $"Sản phẩm ký gửi thuộc hợp đồng {contract.ContractNumber} đã hết hạn và đang chờ cửa hàng bàn giao quyên góp theo thỏa thuận.",
+                        "expired-donate", contract);
+                }
+
+                var itemCount = group.Count();
+                var staffTitle = contract.ExpiryHandling == ExpiryHandling.Donate
+                    ? "Hàng hết hạn chờ quyên góp"
+                    : "Hàng hết hạn chờ trả khách";
+                var staffContent = $"Hợp đồng {contract.ContractNumber} có {itemCount} sản phẩm vừa hết hạn ký gửi cần xử lý.";
+                foreach (var staffId in staffRecipients)
+                {
+                    var staffNotice = NotificationHelper.Create(
+                        staffId,
+                        staffTitle,
+                        staffContent,
+                        "Consignment",
+                        "/shop/expiry",
+                        now,
+                        id: DeterministicId(processing.Id, $"staff:{staffId:N}"));
+                    db.Notifications.Add(staffNotice);
+                    pendingNotices.Add(staffNotice);
+                }
             }
             foreach (var product in group)
             {
@@ -298,6 +352,7 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         }
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return products.Count;
     }
 
@@ -305,21 +360,22 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         int.TryParse(configuration["ExpiryProcessing:CollectionDays"], out var days) && days is > 0 and <= 365
             ? endsAt.AddDays(days) : null;
 
-    private void AddNotification(ExpiryProcessing processing, string title, string content, string key,
-        ConsignmentContract? contract = null)
+    private void AddNotification(List<Notification> pendingNotices, ExpiryProcessing processing, string title, string content, string key,
+        ConsignmentContract? contract = null, Guid? senderAccountId = null)
     {
         contract ??= processing.Items.FirstOrDefault()?.Product.ConsignmentContract;
-        if (contract?.CustomerId is not Guid recipient) return;
-        db.Notifications.Add(new Notification
-        {
-            Id = DeterministicId(processing.Id, key),
-            RecipientAccountId = recipient,
-            Title = title,
-            Content = content,
-            Type = NotificationType.System,
-            SentAt = clock.GetUtcNow(),
-            CreatedAt = clock.GetUtcNow()
-        });
+        if (contract?.CustomerId is not Guid recipient || recipient == Guid.Empty) return;
+        var notice = NotificationHelper.Create(
+            recipient,
+            title,
+            content,
+            "Consignment",
+            "/my-consignments",
+            clock.GetUtcNow(),
+            senderAccountId,
+            DeterministicId(processing.Id, key));
+        db.Notifications.Add(notice);
+        pendingNotices.Add(notice);
     }
 
     private static Guid DeterministicId(Guid id, string key)

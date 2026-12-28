@@ -2,15 +2,20 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Products;
 
 namespace OCS.Api.Services;
 
-public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
+public sealed class EarlyWithdrawalService(
+    AppDbContext db,
+    TimeProvider clock,
+    INotificationService? notifications = null)
 {
     private IQueryable<EarlyWithdrawal> Details() => db.EarlyWithdrawals
         .Include(x => x.Customer).ThenInclude(x => x.Account)
@@ -134,7 +139,36 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
         row.TotalPenaltyAmount = row.Items.Sum(x => x.PenaltyAmount);
         if (row.TotalPenaltyAmount > 9999999999999999.99m) return Invalid();
         db.EarlyWithdrawals.Add(row);
+
+        var code = WithdrawalCode(row.Id);
+        var customerDisplay = await FormatCustomerDisplayAsync(customer, ct);
+        var pendingNotices = new List<Notification>
+        {
+            NotificationHelper.Create(
+                customer,
+                "Đã tiếp nhận yêu cầu rút hàng sớm",
+                $"Yêu cầu rút sớm {code} gồm {row.Items.Count} sản phẩm (phí dự kiến {row.TotalPenaltyAmount:N0} đ) đã được gửi đến cửa hàng chờ duyệt.",
+                "Consignment",
+                "/my-withdrawals",
+                now)
+        };
+        var staffRecipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.WithdrawalApprove, excludeAccountId: customer, cancellationToken: ct);
+        foreach (var staffId in staffRecipients)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                staffId,
+                "Yêu cầu rút hàng sớm mới",
+                $"Khách hàng {customerDisplay} vừa gửi yêu cầu rút sớm {code} gồm {row.Items.Count} sản phẩm (phí dự kiến {row.TotalPenaltyAmount:N0} đ).",
+                "Consignment",
+                "/shop/withdrawals",
+                now,
+                customer));
+        }
+        db.Notifications.AddRange(pendingNotices);
+
         if (!await PersistAsync(tx, ct)) return Conflict("Dữ liệu vừa thay đổi. Hãy tải lại trước khi thử lại.");
+        await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(row));
     }
 
@@ -158,6 +192,8 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
             .SingleOrDefaultAsync(x => x.Id == id && (!customer.HasValue || x.CustomerId == customer), ct);
         if (row is null) return Missing();
         var now = clock.GetUtcNow();
+        var code = WithdrawalCode(row.Id);
+        var pendingNotices = new List<Notification>();
         switch (action)
         {
             case "approve":
@@ -177,6 +213,20 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
                 row.ProcessedByEmployeeId = actor;
                 foreach (var item in row.Items) item.Product.IsReservedForWithdrawal = true;
                 if (row.TotalPenaltyAmount == 0) row.PaymentStatus = InvoicePaymentStatus.Paid;
+                if (row.CustomerId != Guid.Empty)
+                {
+                    var approveContent = row.TotalPenaltyAmount > 0
+                        ? $"Yêu cầu rút sớm {code} đã được duyệt. Vui lòng thanh toán phí rút sớm {row.TotalPenaltyAmount:N0} đ tại cửa hàng để nhận lại hàng."
+                        : $"Yêu cầu rút sớm {code} đã được duyệt (miễn phí rút sớm). Quý khách có thể đến cửa hàng nhận lại hàng.";
+                    pendingNotices.Add(NotificationHelper.Create(
+                        row.CustomerId,
+                        "Yêu cầu rút hàng sớm đã được duyệt",
+                        approveContent,
+                        "Consignment",
+                        "/my-withdrawals",
+                        now,
+                        actor));
+                }
                 break;
             case "reject":
                 if (!Text(note)) return Invalid();
@@ -186,10 +236,35 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
                 row.DecisionNote = note!.Trim();
                 row.ProcessedByEmployeeId = actor;
                 foreach (var item in row.Items) item.Product.IsReservedForWithdrawal = false;
+                if (row.CustomerId != Guid.Empty)
+                {
+                    pendingNotices.Add(NotificationHelper.Create(
+                        row.CustomerId,
+                        "Yêu cầu rút hàng sớm bị từ chối",
+                        $"Yêu cầu rút sớm {code} đã bị từ chối. Lý do: {row.DecisionNote}.",
+                        "Consignment",
+                        "/my-withdrawals",
+                        now,
+                        actor));
+                }
                 break;
             case "cancel":
                 if (row.Status != "Pending") return Conflict("Chỉ được hủy yêu cầu đang chờ duyệt.");
                 row.Status = "Cancelled";
+                var cancelCustomerDisplay = FormatCustomerDisplay(row.Customer?.Account);
+                var staffRecipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+                    db, PermissionCatalog.WithdrawalApprove, excludeAccountId: actor, cancellationToken: ct);
+                foreach (var staffId in staffRecipients)
+                {
+                    pendingNotices.Add(NotificationHelper.Create(
+                        staffId,
+                        "Khách đã hủy yêu cầu rút hàng sớm",
+                        $"Khách hàng {cancelCustomerDisplay} đã hủy yêu cầu rút sớm {code}.",
+                        "Consignment",
+                        "/shop/withdrawals",
+                        now,
+                        actor));
+                }
                 break;
             case "pay":
                 if (row.Status != "Approved" || row.PaymentStatus == InvoicePaymentStatus.Paid || row.TotalPenaltyAmount <= 0)
@@ -213,6 +288,17 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
                 row.PaymentStatus = InvoicePaymentStatus.Paid;
                 row.PaidAt = now;
                 row.PaidByEmployeeId = actor;
+                if (row.CustomerId != Guid.Empty)
+                {
+                    pendingNotices.Add(NotificationHelper.Create(
+                        row.CustomerId,
+                        "Đã xác nhận thanh toán phí rút hàng sớm",
+                        $"Cửa hàng đã xác nhận thu đủ phí rút sớm {row.TotalPenaltyAmount:N0} đ cho yêu cầu {code}. Nhân viên sẽ tiến hành bàn giao hàng cho bạn.",
+                        "Payment",
+                        "/my-withdrawals",
+                        now,
+                        actor));
+                }
                 break;
             case "handover":
                 if (!Text(note)) return Invalid();
@@ -238,12 +324,25 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
                         Reason = $"Rút sớm {row.Id}: {row.HandoverEvidence}"
                     });
                 }
+                if (row.CustomerId != Guid.Empty)
+                {
+                    pendingNotices.Add(NotificationHelper.Create(
+                        row.CustomerId,
+                        "Hoàn tất bàn giao hàng rút sớm",
+                        $"Yêu cầu rút sớm {code} gồm {row.Items.Count} sản phẩm đã được bàn giao hoàn tất cho quý khách.",
+                        "Consignment",
+                        "/my-withdrawals",
+                        now,
+                        actor));
+                }
                 break;
             default: return Invalid();
         }
         row.Version = Guid.NewGuid();
         foreach (var item in row.Items) item.Product.InventoryVersion = Guid.NewGuid();
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         if (!await PersistAsync(tx, ct)) return Conflict("Dữ liệu vừa thay đổi. Hãy tải lại trước khi thử lại.");
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(row));
     }
 
@@ -268,6 +367,20 @@ public sealed class EarlyWithdrawalService(AppDbContext db, TimeProvider clock)
             db.ChangeTracker.Clear();
             return false;
         }
+    }
+
+    private static string WithdrawalCode(Guid id) => $"RS-{id.ToString()[..8].ToUpperInvariant()}";
+
+    private async Task<string> FormatCustomerDisplayAsync(Guid customerId, CancellationToken ct)
+    {
+        var account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == customerId, ct);
+        return FormatCustomerDisplay(account);
+    }
+
+    private static string FormatCustomerDisplay(Account? account)
+    {
+        var name = !string.IsNullOrWhiteSpace(account?.FullName) ? account.FullName.Trim() : "Khách hàng";
+        return !string.IsNullOrWhiteSpace(account?.PhoneNumber) ? $"{name} ({account.PhoneNumber.Trim()})" : name;
     }
 
     private static bool Available(Product p, DateTimeOffset now) => p.CanRequestEarlyWithdrawal(now);

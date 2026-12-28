@@ -8,7 +8,9 @@ using OCS.Api.Models.Pos;
 
 namespace OCS.Api.Services;
 
-public class PosService(AppDbContext dbContext) : IPosService
+public class PosService(
+    AppDbContext dbContext,
+    INotificationService? notifications = null) : IPosService
 {
     public async Task<Result<PosProductLookupDto>> LookupPosProductAsync(
         string identifier,
@@ -164,10 +166,21 @@ public class PosService(AppDbContext dbContext) : IPosService
             };
             dbContext.FinancialTransactions.Add(financialTx);
 
+            var soldNotifications = BuildSoldConsignmentNotifications(products, employee.Id, now);
+            if (soldNotifications.Count > 0)
+            {
+                dbContext.Notifications.AddRange(soldNotifications);
+            }
+
             await dbContext.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
             {
                 await transaction.CommitAsync(cancellationToken);
+            }
+
+            if (soldNotifications.Count > 0)
+            {
+                await NotificationHelper.DispatchAllAsync(notifications, soldNotifications, cancellationToken);
             }
 
             var response = new PosCashPaymentResponse(
@@ -485,6 +498,40 @@ public class PosService(AppDbContext dbContext) : IPosService
         }
 
         return invoice;
+    }
+
+    internal static List<Notification> BuildSoldConsignmentNotifications(
+        IEnumerable<Product> soldProducts,
+        Guid actorAccountId,
+        DateTimeOffset now)
+    {
+        var result = new List<Notification>();
+        var consigned = soldProducts
+            .Where(p => p.SourceType == ProductSourceType.Consignment
+                     && p.ConsignmentContract?.CustomerId is Guid cid
+                     && cid != Guid.Empty)
+            .GroupBy(p => (
+                CustomerId: p.ConsignmentContract!.CustomerId!.Value,
+                ContractNumber: p.ConsignmentContract.ContractNumber));
+
+        foreach (var group in consigned)
+        {
+            var items = group.ToList();
+            var content = items.Count == 1
+                ? $"Sản phẩm {items[0].Name} ({items[0].Barcode}) thuộc hợp đồng {group.Key.ContractNumber} đã được bán thành công với giá {items[0].ListedPrice:N0} đ."
+                : $"Có {items.Count} sản phẩm thuộc hợp đồng {group.Key.ContractNumber} đã được bán thành công (tổng giá bán {items.Sum(x => x.ListedPrice):N0} đ).";
+
+            result.Add(NotificationHelper.Create(
+                group.Key.CustomerId,
+                "Sản phẩm ký gửi của bạn đã được bán",
+                content,
+                "Consignment",
+                "/my-consignments",
+                now,
+                actorAccountId));
+        }
+
+        return result;
     }
 
     public async Task<Result<PosInvoiceDetailDto>> GetInvoiceDetailAsync(

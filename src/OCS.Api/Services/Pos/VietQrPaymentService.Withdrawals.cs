@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
@@ -94,24 +95,24 @@ public sealed partial class VietQrPaymentService
         return Result.Success(MapWithdrawalPayment(payment, row, now));
     }
 
-    private async Task<Result<VietQrWebhookProcessResultDto>> ReconcileWithdrawalWebhookAsync(
+    private async Task<(Result<VietQrWebhookProcessResultDto> Result, List<Notification> Notifications)> ReconcileWithdrawalWebhookAsync(
         FinancialTransaction payment, VietQrWebhookTransactionItemDto item, DateTimeOffset now, CancellationToken ct)
     {
         var row = payment.EarlyWithdrawal!;
         if (payment.Status == FinancialTransactionStatus.Success && row.PaymentStatus == InvoicePaymentStatus.Paid)
-            return Result.Success(WithdrawalWebhookResult(payment, row, true));
+            return (Result.Success(WithdrawalWebhookResult(payment, row, true)), []);
         if (!CanCollectWithdrawal(row) || payment.Amount != row.TotalPenaltyAmount)
-            return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict("WITHDRAWAL.PAYMENT_RECONCILIATION",
-                "Đã nhận thông báo chuyển khoản cho phiếu đã thu phí, kết thúc hoặc hàng không còn hợp lệ. Cần đối soát thủ công."));
+            return (Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict("WITHDRAWAL.PAYMENT_RECONCILIATION",
+                "Đã nhận thông báo chuyển khoản cho phiếu đã thu phí, kết thúc hoặc hàng không còn hợp lệ. Cần đối soát thủ công.")), []);
         if ((item.TransferAmount ?? item.Amount ?? 0m) != payment.Amount)
-            return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Validation("WITHDRAWAL.PAYMENT_AMOUNT",
-                "Số tiền nhận được không khớp phí rút hàng. Cần đối soát thủ công."));
+            return (Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Validation("WITHDRAWAL.PAYMENT_AMOUNT",
+                "Số tiền nhận được không khớp phí rút hàng. Cần đối soát thủ công.")), []);
         var bankRef = FirstNonEmpty(item.BankTransactionReference, item.ReferenceCode, item.Tid, item.Id?.ToString());
         if (bankRef?.Length > 100)
-            return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Validation("WITHDRAWAL.BANK_REFERENCE", "Mã giao dịch ngân hàng không hợp lệ."));
+            return (Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Validation("WITHDRAWAL.BANK_REFERENCE", "Mã giao dịch ngân hàng không hợp lệ.")), []);
         if (bankRef is not null && await db.FinancialTransactions.AnyAsync(t => t.Id != payment.Id &&
             t.BankTransactionReference == bankRef && t.BankCode == payment.BankCode && t.Status == FinancialTransactionStatus.Success, ct))
-            return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict("WITHDRAWAL.BANK_REFERENCE", "Giao dịch ngân hàng đã được đối soát cho phiếu khác."));
+            return (Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict("WITHDRAWAL.BANK_REFERENCE", "Giao dịch ngân hàng đã được đối soát cho phiếu khác.")), []);
 
         // A late callback for an expired/rotated QR may still settle this same unpaid, approved request.
         // The withdrawal concurrency token prevents a second payment from settling it again.
@@ -125,7 +126,47 @@ public sealed partial class VietQrPaymentService
         var others = await db.FinancialTransactions.Where(t => t.EarlyWithdrawalId == row.Id && t.Id != payment.Id &&
             t.PaymentMethod == PaymentMethod.VietQr && t.Status == FinancialTransactionStatus.Pending).ToListAsync(ct);
         foreach (var other in others) other.Status = FinancialTransactionStatus.Failed;
-        return Result.Success(WithdrawalWebhookResult(payment, row, false));
+
+        var code = WithdrawalNumber(row);
+        var pendingNotices = new List<Notification>();
+        if (row.CustomerId != Guid.Empty)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                row.CustomerId,
+                "Đã xác nhận thanh toán phí rút hàng sớm",
+                $"Cửa hàng đã nhận đủ phí rút sớm {row.TotalPenaltyAmount:N0} đ qua VietQR cho yêu cầu {code}. Nhân viên sẽ tiến hành bàn giao hàng cho bạn.",
+                "Payment",
+                "/my-withdrawals",
+                now,
+                payment.PerformedByEmployeeId));
+        }
+
+        var staffRecipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.WithdrawalHandover, cancellationToken: ct);
+        if (payment.PerformedByEmployeeId != Guid.Empty &&
+            !staffRecipients.Contains(payment.PerformedByEmployeeId) &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, payment.PerformedByEmployeeId, ct))
+        {
+            staffRecipients.Add(payment.PerformedByEmployeeId);
+        }
+
+        foreach (var staffId in staffRecipients.Distinct())
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                staffId,
+                "Đã nhận thanh toán VietQR phí rút sớm",
+                $"Yêu cầu rút sớm {code} đã thanh toán đủ {row.TotalPenaltyAmount:N0} đ qua VietQR, sẵn sàng bàn giao hàng.",
+                "Payment",
+                "/shop/withdrawals",
+                now));
+        }
+
+        if (pendingNotices.Count > 0)
+        {
+            db.Notifications.AddRange(pendingNotices);
+        }
+
+        return (Result.Success(WithdrawalWebhookResult(payment, row, false)), pendingNotices);
     }
 
     private Task<bool> IsWithdrawalCashierAsync(Guid actor, CancellationToken ct) => db.EmployeeProfiles.AnyAsync(e =>

@@ -17,7 +17,8 @@ public sealed partial class VietQrPaymentService(
     AppDbContext db,
     IPaymentGatewayAdapter paymentGatewayAdapter,
     IOptions<VietQrOptions> options,
-    TimeProvider timeProvider) : IVietQrPaymentService
+    TimeProvider timeProvider,
+    INotificationService? notifications = null) : IVietQrPaymentService
 {
     private const string ReferenceAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -182,6 +183,7 @@ public sealed partial class VietQrPaymentService(
             .Include(x => x.SaleInvoice)
                 .ThenInclude(i => i!.Lines)
                     .ThenInclude(l => l.Product)
+                        .ThenInclude(p => p.ConsignmentContract)
             .SingleOrDefaultAsync(
                 x => x.Id == transactionId && x.PaymentMethod == PaymentMethod.VietQr,
                 cancellationToken);
@@ -195,6 +197,7 @@ public sealed partial class VietQrPaymentService(
         var now = timeProvider.GetUtcNow();
         var invoice = transaction.SaleInvoice;
         var hasChanges = false;
+        var pendingNotifications = new List<Notification>();
 
         if (transaction.Status == FinancialTransactionStatus.Pending)
         {
@@ -211,7 +214,7 @@ public sealed partial class VietQrPaymentService(
                         if (await HasUnavailableProductsAsync(invoice, now, cancellationToken))
                             return Result.Failure<VietQrPaymentSessionDto>(ApplicationError.Conflict(
                                 "POS.PAYMENT_PRODUCT_CONFLICT", "Đã nhận thanh toán cho sản phẩm không còn bán được; cần đối soát thủ công."));
-                        await CompletePaymentReconciliationAsync(
+                        pendingNotifications = await CompletePaymentReconciliationAsync(
                             transaction,
                             invoice,
                             providerStatus.BankTransactionReference,
@@ -240,6 +243,8 @@ public sealed partial class VietQrPaymentService(
         {
             if (!await SavePaymentAsync(reconciliation, cancellationToken))
                 return Result.Failure<VietQrPaymentSessionDto>(PaymentConflict());
+            if (pendingNotifications.Count > 0)
+                await NotificationHelper.DispatchAllAsync(notifications, pendingNotifications, cancellationToken);
         }
 
         return Result.Success(Map(transaction, invoice, now));
@@ -373,6 +378,7 @@ public sealed partial class VietQrPaymentService(
                 .Include(x => x.SaleInvoice)
                     .ThenInclude(i => i!.Lines)
                         .ThenInclude(l => l.Product)
+                            .ThenInclude(p => p.ConsignmentContract)
                 .Where(x => x.PaymentMethod == PaymentMethod.VietQr
                             && x.PaymentReference != null
                             && references.Contains(x.PaymentReference))
@@ -381,10 +387,12 @@ public sealed partial class VietQrPaymentService(
 
             if (transaction?.EarlyWithdrawal is not null)
             {
-                var result = await ReconcileWithdrawalWebhookAsync(transaction, item, now, cancellationToken);
+                var (result, withdrawalNotices) = await ReconcileWithdrawalWebhookAsync(transaction, item, now, cancellationToken);
                 if (!result.IsSuccess) return result;
                 if (!await SavePaymentAsync(reconciliation, cancellationToken))
                     return Result.Failure<VietQrWebhookProcessResultDto>(WithdrawalQrConflict());
+                if (withdrawalNotices.Count > 0)
+                    await NotificationHelper.DispatchAllAsync(notifications, withdrawalNotices, cancellationToken);
                 return result;
             }
 
@@ -427,9 +435,11 @@ public sealed partial class VietQrPaymentService(
             if (await HasUnavailableProductsAsync(invoice, now, cancellationToken))
                 return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict(
                     "POS.PAYMENT_PRODUCT_CONFLICT", "Đã nhận thanh toán cho sản phẩm không còn bán được; cần đối soát thủ công."));
-            await CompletePaymentReconciliationAsync(transaction, invoice, bankRef, now, cancellationToken);
+            var soldNotifications = await CompletePaymentReconciliationAsync(transaction, invoice, bankRef, now, cancellationToken);
             if (!await SavePaymentAsync(reconciliation, cancellationToken))
                 return Result.Failure<VietQrWebhookProcessResultDto>(PaymentConflict());
+            if (soldNotifications.Count > 0)
+                await NotificationHelper.DispatchAllAsync(notifications, soldNotifications, cancellationToken);
 
             return Result.Success(new VietQrWebhookProcessResultDto(
                 Processed: true,
@@ -468,7 +478,7 @@ public sealed partial class VietQrPaymentService(
              x.ConsignmentContract != null && x.ConsignmentContract.EndsAt <= now), ct);
     }
 
-    private async Task CompletePaymentReconciliationAsync(
+    private async Task<List<Notification>> CompletePaymentReconciliationAsync(
         FinancialTransaction transaction,
         SaleInvoice invoice,
         string? bankTransactionReference,
@@ -502,6 +512,7 @@ public sealed partial class VietQrPaymentService(
             ? transaction.PerformedByEmployeeId
             : invoice.SoldByEmployeeId;
 
+        var soldProducts = new List<Product>();
         foreach (var line in invoice.Lines)
         {
             if (line.Product is { Status: ProductStatus.OnSale } product)
@@ -509,6 +520,7 @@ public sealed partial class VietQrPaymentService(
                 var previousStatus = product.Status;
                 product.MarkSold();
                 product.InventoryVersion = Guid.NewGuid();
+                soldProducts.Add(product);
 
                 db.ProductStatusHistories.Add(new ProductStatusHistory
                 {
@@ -522,6 +534,14 @@ public sealed partial class VietQrPaymentService(
                 });
             }
         }
+
+        var soldNotifications = PosService.BuildSoldConsignmentNotifications(soldProducts, changedByEmployeeId, now);
+        if (soldNotifications.Count > 0)
+        {
+            db.Notifications.AddRange(soldNotifications);
+        }
+
+        return soldNotifications;
     }
 
     private static List<string> ExtractCandidateReferences(
