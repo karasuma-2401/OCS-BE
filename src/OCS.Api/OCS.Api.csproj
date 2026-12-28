@@ -8,6 +8,11 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets/Fonts/*.ttf" />
+    <EmbeddedResource Include="Assets/Images/*.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OCS.Api.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -141,9 +141,16 @@ public sealed partial class OtpService : IOtpService
             throw;
         }
 
+        var activationEmail = EmailTemplateBuilder.BuildActivationEmail(
+            code,
+            _options.ExpiryMinutes,
+            account.FullName);
         var delivery = await _emailSender.SendEmailAsync(new EmailMessage(
-            account.Email!.Trim(), "[OCS] Mã xác thực kích hoạt tài khoản",
-            BuildActivationEmailBody(code, _options.ExpiryMinutes), true), cancellationToken);
+            account.Email!.Trim(),
+            "[OCS] Mã xác thực kích hoạt tài khoản",
+            activationEmail.HtmlBody,
+            IsHtml: true,
+            PlainTextBody: activationEmail.PlainTextBody), cancellationToken);
         if (!delivery.IsSuccess)
         {
             await _unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -299,29 +306,6 @@ public sealed partial class OtpService : IOtpService
         }
 
         return local[0] + "***" + local[^1] + domain;
-    }
-
-    private static string BuildActivationEmailBody(string code, int expiryMinutes)
-    {
-        return $"""
-            <!DOCTYPE html>
-            <html lang="vi">
-            <head>
-              <meta charset="utf-8">
-              <title>Mã xác thực OCS</title>
-            </head>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-              <h2 style="color: #2b6cb0;">Xác thực kích hoạt tài khoản OCS</h2>
-              <p>Xin chào,</p>
-              <p>Bạn đang thực hiện đăng ký tài khoản tại hệ thống Ký gửi Thời trang OCS. Dưới đây là mã xác thực OTP của bạn:</p>
-              <div style="background-color: #edf2f7; padding: 15px; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #2d3748; margin: 20px 0;">
-                {code}
-              </div>
-              <p>Mã này có hiệu lực trong vòng <strong>{expiryMinutes.ToString(CultureInfo.InvariantCulture)} phút</strong>. Tuyệt đối không chia sẻ mã này với bất kỳ ai để bảo vệ an toàn cho tài khoản của bạn.</p>
-              <p style="color: #718096; font-size: 13px; margin-top: 30px;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.</p>
-            </body>
-            </html>
-            """;
     }
 
     [LoggerMessage(LogLevel.Information, "Issued OTP challenge {ChallengeId} for account {AccountId}.")]

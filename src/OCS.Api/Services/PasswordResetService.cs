@@ -83,8 +83,16 @@ public sealed class PasswordResetService(
             await transaction.CommitAsync(ct);
         }
 
-        var delivery = await sender.SendEmailAsync(new EmailMessage(account.Email!.Trim(), "[OCS] Mã đặt lại mật khẩu",
-            $"<p>Bạn đã yêu cầu đặt lại mật khẩu OCS.</p><p>Mã xác thực: <strong>{code}</strong></p><p>Mã có hiệu lực trong {Options.ExpiryMinutes} phút. Không chia sẻ mã này với bất kỳ ai.</p><p>Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>", true), ct);
+        var resetEmail = EmailTemplateBuilder.BuildPasswordResetEmail(
+            code,
+            Options.ExpiryMinutes,
+            account.FullName);
+        var delivery = await sender.SendEmailAsync(new EmailMessage(
+            account.Email!.Trim(),
+            "[OCS] Mã đặt lại mật khẩu",
+            resetEmail.HtmlBody,
+            IsHtml: true,
+            PlainTextBody: resetEmail.PlainTextBody), ct);
         var sentAt = delivery.IsSuccess ? clock.GetUtcNow() : (DateTimeOffset?)null;
         await db.OtpChallenges.Where(c => c.Id == challenge.Id).ExecuteUpdateAsync(
             setters => setters.SetProperty(c => c.DeliveryStatus, delivery.IsSuccess ? "Sent" : "Failed")
