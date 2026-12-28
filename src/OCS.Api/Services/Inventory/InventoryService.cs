@@ -1,6 +1,10 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Options;
 using OCS.Api.Common;
+using OCS.Api.Configuration;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
@@ -8,8 +12,13 @@ using OCS.Api.Models.Products;
 
 namespace OCS.Api.Services;
 
-public sealed partial class InventoryService(AppDbContext db)
+public sealed partial class InventoryService(
+    AppDbContext db,
+    IOptions<R2Options>? r2Options = null,
+    IHttpContextAccessor? httpContextAccessor = null)
 {
+    private const int MaxProductImages = 10;
+    private readonly R2Options? _r2Options = r2Options?.Value;
     private IQueryable<Product> Products() => db.Products.Include(x => x.Brand).Include(x => x.Category)
         .Include(x => x.StorageLocation).Include(x => x.ConsignmentContract).Include(x => x.Buyout).Include(x => x.Images);
 
@@ -365,6 +374,282 @@ public sealed partial class InventoryService(AppDbContext db)
         // History values have a bounded length; the audit log preserves the individual fields.
         return await SaveAsync(product, actor, "Details", oldValue[..Math.Min(oldValue.Length, 1000)],
             newValue[..Math.Min(newValue.Length, 1000)], null, ct);
+    }
+
+    public async Task<Result<InventoryImagesResultDto>> ChangeImagesAsync(Guid id, Guid actor, InventoryImagesRequest request, CancellationToken ct)
+    {
+        var product = await Products().SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (product is null) return Missing<InventoryImagesResultDto>();
+        if (request.ExpectedVersion == Guid.Empty || product.InventoryVersion != request.ExpectedVersion)
+            return Result.Failure<InventoryImagesResultDto>(ApplicationError.Conflict("INVENTORY.CONFLICT", "Sản phẩm vừa thay đổi. Vui lòng tải lại."));
+        if (product.Status is not (ProductStatus.PendingProcessing or ProductStatus.OnSale))
+            return Result.Failure<InventoryImagesResultDto>(ApplicationError.Conflict("INVENTORY.INVALID", "Chỉ cập nhật ảnh sản phẩm đang xử lý hoặc đang bán."));
+        if (request.Images is null || request.Images.Count > MaxProductImages)
+            return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGES_INVALID", $"Tối đa {MaxProductImages} ảnh cho mỗi sản phẩm."));
+
+        var existingEditable = product.Images
+            .Where(x => x.ImageType is ProductImageType.Cover or ProductImageType.Detail)
+            .ToDictionary(x => x.Id);
+        var previousCount = existingEditable.Count;
+
+        var desired = new List<(ProductImage? Existing, string? NewUrl)>(request.Images.Count);
+        var seenExistingIds = new HashSet<Guid>();
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newUrls = new List<string>();
+
+        foreach (var item in request.Images)
+        {
+            if (item is null)
+                return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGES_INVALID", "Dữ liệu hình ảnh không hợp lệ."));
+
+            if (item.Id is Guid existingId && existingId != Guid.Empty)
+            {
+                if (!existingEditable.TryGetValue(existingId, out var existing) || !seenExistingIds.Add(existingId))
+                    return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGES_INVALID", "Hình ảnh hiện có không hợp lệ hoặc bị trùng lặp."));
+                seenUrls.Add(existing.Url);
+                desired.Add((existing, null));
+            }
+            else
+            {
+                if (!TryNormalizeStorageImageUrl(item.Url, out var normalizedUrl, out var urlError))
+                    return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGE_URL_INVALID", urlError ?? "URL hình ảnh không hợp lệ."));
+                if (!seenUrls.Add(normalizedUrl))
+                    return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGE_DUPLICATE", "Danh sách ảnh có đường dẫn bị trùng lặp."));
+                newUrls.Add(normalizedUrl);
+                desired.Add((null, normalizedUrl));
+            }
+        }
+
+        if (newUrls.Count > 0)
+        {
+            var alreadyUsed = await db.ProductImages.AsNoTracking()
+                .AnyAsync(x => x.ProductId != id && newUrls.Contains(x.Url), ct);
+            if (alreadyUsed)
+                return Result.Failure<InventoryImagesResultDto>(ApplicationError.Validation("INVENTORY.IMAGE_DUPLICATE", "Một hình ảnh đã được liên kết với sản phẩm khác."));
+        }
+
+        var toRemove = existingEditable.Values.Where(x => !seenExistingIds.Contains(x.Id)).ToList();
+        var currentCover = existingEditable.Values.FirstOrDefault(x => x.ImageType == ProductImageType.Cover);
+        var coverUnchanged = currentCover is not null && desired.Count > 0 && desired[0].Existing?.Id == currentCover.Id;
+
+        await using IDbContextTransaction? transaction = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        try
+        {
+            // Giải phóng unique partial index ("ImageType" = 'Cover') trước khi gán ảnh bìa mới.
+            if (toRemove.Count > 0 || (currentCover is not null && !coverUnchanged))
+            {
+                foreach (var removed in toRemove)
+                {
+                    product.Images.Remove(removed);
+                    db.ProductImages.Remove(removed);
+                }
+
+                if (currentCover is not null && !coverUnchanged && !toRemove.Contains(currentCover))
+                {
+                    currentCover.ImageType = ProductImageType.Detail;
+                }
+
+                await db.SaveChangesAsync(ct);
+            }
+
+            for (var index = 0; index < desired.Count; index++)
+            {
+                var targetType = index == 0 ? ProductImageType.Cover : ProductImageType.Detail;
+                var (existing, newUrl) = desired[index];
+                if (existing is not null)
+                {
+                    existing.SortOrder = index;
+                    existing.ImageType = targetType;
+                }
+                else
+                {
+                    var added = new ProductImage
+                    {
+                        Id = Guid.NewGuid(),
+                        ProductId = product.Id,
+                        Url = newUrl!,
+                        ImageType = targetType,
+                        SortOrder = index
+                    };
+                    db.ProductImages.Add(added);
+                    if (!product.Images.Contains(added))
+                    {
+                        product.Images.Add(added);
+                    }
+                }
+            }
+
+            product.InventoryVersion = Guid.NewGuid();
+            db.InventoryEvents.Add(new InventoryEvent
+            {
+                ProductId = product.Id,
+                ActorAccountId = actor,
+                Action = "Images",
+                PreviousValue = previousCount.ToString(CultureInfo.InvariantCulture),
+                NewValue = desired.Count.ToString(CultureInfo.InvariantCulture)
+            });
+
+            await db.SaveChangesAsync(ct);
+
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(ct);
+            }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (transaction is not null) await transaction.RollbackAsync(ct);
+            return Result.Failure<InventoryImagesResultDto>(ApplicationError.Conflict("INVENTORY.CONFLICT", "Sản phẩm vừa thay đổi. Vui lòng tải lại."));
+        }
+
+        var finalImages = product.Images
+            .Where(x => x.ImageType is ProductImageType.Cover or ProductImageType.Detail)
+            .OrderBy(x => x.SortOrder)
+            .Select(x => new InventoryImageDto(x.Id, x.Url, x.ImageType.ToString(), x.SortOrder))
+            .ToArray();
+
+        return Result.Success(new InventoryImagesResultDto(Map(product), finalImages));
+    }
+
+    private bool TryNormalizeStorageImageUrl(string? url, out string normalizedUrl, out string? error)
+    {
+        normalizedUrl = string.Empty;
+        error = null;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            error = "Đường dẫn hình ảnh không được để trống.";
+            return false;
+        }
+
+        var clean = url.Trim();
+        if (clean.Length > 2048)
+        {
+            error = "Đường dẫn hình ảnh quá dài.";
+            return false;
+        }
+
+        var isAbsolute = clean.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                         clean.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        var isPublicCdn = false;
+        string pathToValidate;
+
+        if (isAbsolute)
+        {
+            if (!Uri.TryCreate(clean, UriKind.Absolute, out var uri) ||
+                !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment) ||
+                !string.IsNullOrEmpty(uri.UserInfo))
+            {
+                error = "URL hình ảnh không hợp lệ.";
+                return false;
+            }
+
+            var isMatchedHost = false;
+            string? publicPathPrefix = null;
+
+            if (!string.IsNullOrWhiteSpace(_r2Options?.PublicBaseUrl) &&
+                Uri.TryCreate(_r2Options.PublicBaseUrl, UriKind.Absolute, out var publicUri))
+            {
+                if (string.Equals(uri.Host, publicUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                    (publicUri.IsDefaultPort || uri.Port == publicUri.Port))
+                {
+                    isMatchedHost = true;
+                    isPublicCdn = true;
+                    publicPathPrefix = Uri.UnescapeDataString(publicUri.AbsolutePath).Trim('/');
+                }
+            }
+
+            var request = httpContextAccessor?.HttpContext?.Request;
+            if (request is not null)
+            {
+                var requestHost = request.Host.Host;
+                var requestPort = request.Host.Port ?? (request.Scheme == "https" ? 443 : 80);
+                if (string.Equals(uri.Host, requestHost, StringComparison.OrdinalIgnoreCase) &&
+                    uri.Port == requestPort)
+                {
+                    isMatchedHost = true;
+                }
+            }
+
+            if (uri.IsLoopback ||
+                string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+            {
+                isMatchedHost = true;
+            }
+
+            if (!isMatchedHost)
+            {
+                error = "URL hình ảnh không thuộc máy chủ lưu trữ hợp lệ của hệ thống.";
+                return false;
+            }
+
+            pathToValidate = uri.AbsolutePath;
+            if (isPublicCdn && !string.IsNullOrEmpty(publicPathPrefix))
+            {
+                var unescapedPath = Uri.UnescapeDataString(pathToValidate).Trim('/');
+                if (unescapedPath.StartsWith(publicPathPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    pathToValidate = unescapedPath[(publicPathPrefix.Length + 1)..];
+                }
+                else if (string.Equals(unescapedPath, publicPathPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    pathToValidate = string.Empty;
+                }
+            }
+        }
+        else
+        {
+            if (clean.Contains('?', StringComparison.Ordinal) || clean.Contains('#', StringComparison.Ordinal))
+            {
+                error = "Đường dẫn hình ảnh không hợp lệ.";
+                return false;
+            }
+
+            pathToValidate = clean;
+        }
+
+        var key = Uri.UnescapeDataString(pathToValidate);
+        if (key.StartsWith("/api/storage/", StringComparison.OrdinalIgnoreCase))
+        {
+            key = key["/api/storage/".Length..];
+        }
+        else if (key.StartsWith("api/storage/", StringComparison.OrdinalIgnoreCase))
+        {
+            key = key["api/storage/".Length..];
+        }
+
+        key = key.Replace('\\', '/').Trim('/');
+        if (string.IsNullOrWhiteSpace(key) ||
+            key.Contains("..", StringComparison.Ordinal) ||
+            key.Contains(':', StringComparison.Ordinal) ||
+            key.Contains('\0', StringComparison.Ordinal) ||
+            key.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        {
+            error = "Đường dẫn hình ảnh chứa ký tự không an toàn.";
+            return false;
+        }
+
+        var isAllowedPrefix = key.StartsWith("products/", StringComparison.OrdinalIgnoreCase) ||
+                              key.StartsWith("inspections/", StringComparison.OrdinalIgnoreCase);
+        if (!isAllowedPrefix)
+        {
+            error = "Hình ảnh phải thuộc thư mục lưu trữ hợp lệ của hệ thống.";
+            return false;
+        }
+
+        var ext = Path.GetExtension(key).ToLowerInvariant();
+        if (ext is not (".jpg" or ".jpeg" or ".png" or ".webp"))
+        {
+            error = "Chỉ chấp nhận ảnh định dạng .jpg, .jpeg, .png hoặc .webp.";
+            return false;
+        }
+
+        normalizedUrl = isPublicCdn ? clean : $"/api/storage/{key}";
+        return true;
     }
 
     private static bool CanOffer(Product p) => p.Status == ProductStatus.PendingProcessing &&

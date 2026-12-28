@@ -103,5 +103,10 @@ public sealed class InventoryController(InventoryService inventory, IAuthorizati
     public async Task<IActionResult> ChangeDetails(Guid id, InventoryInfoRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await inventory.ChangeInfoAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
+    [HttpPut("{id:guid}/images")]
+    [Authorize(Policy = PermissionCatalog.ProductsCreate)]
+    public async Task<IActionResult> ChangeImages(Guid id, InventoryImagesRequest request, CancellationToken ct) =>
+        Actor() is Guid actor ? (await inventory.ChangeImagesAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
+
     private Guid? Actor() => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

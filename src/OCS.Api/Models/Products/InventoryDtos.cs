@@ -26,6 +26,9 @@ public sealed record InventoryLocationRequest(Guid ExpectedVersion, Guid Locatio
 public sealed record InventoryPriceRequest(Guid ExpectedVersion, decimal Price, string? Reason);
 public sealed record InventoryInfoRequest(Guid ExpectedVersion, string? Name, string? Size,
     string? Description, int ConditionPercentage, string? Color = null, string? Material = null);
+public sealed record InventoryImageInput(Guid? Id, string? Url);
+public sealed record InventoryImagesRequest(Guid ExpectedVersion, IReadOnlyList<InventoryImageInput>? Images);
+public sealed record InventoryImagesResultDto(InventoryProductDto Product, IReadOnlyList<InventoryImageDto> Images);
 public sealed record CreateInventoryLocationRequest(string? Code, string? Name);
 public sealed record BulkInventoryItemVersion(Guid Id, Guid ExpectedVersion);
 public sealed record BulkInventoryLocationRequest(IReadOnlyList<BulkInventoryItemVersion> Items, Guid LocationId);

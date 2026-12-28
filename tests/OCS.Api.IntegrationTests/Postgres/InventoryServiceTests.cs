@@ -30,6 +30,7 @@ public sealed class InventoryServiceTests
     [InlineData(nameof(InventoryController.CreateLocation), PermissionCatalog.ProductsLocationsManage)]
     [InlineData(nameof(InventoryController.ChangePrice), PermissionCatalog.ProductsPrice)]
     [InlineData(nameof(InventoryController.ChangeDetails), PermissionCatalog.ProductsCreate)]
+    [InlineData(nameof(InventoryController.ChangeImages), PermissionCatalog.ProductsCreate)]
     public void InventoryEndpointRequiresItsOwnPermission(string method, string permission)
     {
         var action = typeof(InventoryController).GetMethod(method)!;
@@ -472,5 +473,77 @@ public sealed class InventoryServiceTests
         Assert.Equal(70000, report.StoreProfit);
         Assert.Equal(0, report.BuyoutResaleProfit);
         Assert.Equal(0, report.CompletedCommission);
+    }
+
+    [Fact]
+    public async Task ProductImagesCanBeAddedReorderedAndRemovedSafely()
+    {
+        var (db, product, service) = await SetupConsignment();
+        await using (db)
+        {
+            var actor = Guid.NewGuid();
+            var incidentImage = new ProductImage
+            {
+                Id = Guid.NewGuid(),
+                ProductId = product.Id,
+                Url = "/api/storage/inspections/20261228/incident.jpg",
+                ImageType = ProductImageType.Incident,
+                SortOrder = 0
+            };
+            db.ProductImages.Add(incidentImage);
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            // Reject external/untrusted URL
+            var invalid = await service.ChangeImagesAsync(product.Id, actor,
+                new(product.InventoryVersion, [new(null, "https://evil.example/products/a.jpg")]), default);
+            Assert.False(invalid.IsSuccess);
+
+            // Add two uploaded images
+            var added = await service.ChangeImagesAsync(product.Id, actor,
+                new(product.InventoryVersion,
+                [
+                    new(null, "http://localhost:5204/api/storage/products/20261228/first.jpg"),
+                    new(null, "/api/storage/products/20261228/second.png")
+                ]), default);
+            Assert.True(added.IsSuccess, added.Error?.ToString());
+            Assert.Equal("/api/storage/products/20261228/first.jpg", added.Data!.Product.CoverImageUrl);
+            Assert.Equal(2, added.Data.Images.Count);
+            Assert.Equal("Cover", added.Data.Images[0].ImageType);
+            Assert.Equal("Detail", added.Data.Images[1].ImageType);
+
+            // Stale version fails
+            var stale = await service.ChangeImagesAsync(product.Id, actor,
+                new(product.InventoryVersion, []), default);
+            Assert.False(stale.IsSuccess);
+
+            // Promote second image to cover and drop first
+            var secondId = added.Data.Images[1].Id;
+            var reordered = await service.ChangeImagesAsync(product.Id, actor,
+                new(added.Data.Product.Version,
+                [
+                    new(secondId, null),
+                    new(null, "/api/storage/products/20261228/third.webp")
+                ]), default);
+            Assert.True(reordered.IsSuccess, reordered.Error?.ToString());
+            Assert.Equal("/api/storage/products/20261228/second.png", reordered.Data!.Product.CoverImageUrl);
+            Assert.Equal(2, reordered.Data.Images.Count);
+            Assert.Equal(secondId, reordered.Data.Images[0].Id);
+            Assert.Equal("Cover", reordered.Data.Images[0].ImageType);
+            Assert.Equal("/api/storage/products/20261228/third.webp", reordered.Data.Images[1].Url);
+            Assert.Equal("Detail", reordered.Data.Images[1].ImageType);
+
+            // Incident image is untouched and history event is logged
+            Assert.True(await db.ProductImages.AnyAsync(x => x.Id == incidentImage.Id && x.ImageType == ProductImageType.Incident));
+            Assert.Contains(await db.InventoryEvents.ToListAsync(), x => x.Action == "Images" && x.ActorAccountId == actor);
+
+            // Sold products cannot change images
+            var tracked = await db.Products.SingleAsync(x => x.Id == product.Id);
+            tracked.Status = ProductStatus.Sold;
+            await db.SaveChangesAsync();
+            var soldEdit = await service.ChangeImagesAsync(product.Id, actor,
+                new(reordered.Data.Product.Version, []), default);
+            Assert.False(soldEdit.IsSuccess);
+        }
     }
 }
