@@ -26,3 +26,6 @@ Thumbs.db
 
 ## Logs
 *.log
+
+## Local full-shop seed images (mounted at runtime into Docker)
+src/OCS.Api/SeedAssets/Images/

@@ -1,8 +1,23 @@
 using dotenv.net;
 using OCS.Api.Configuration;
+using OCS.Api.Context.Seeds;
 using OCS.Api.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
+
+if (args.Contains("--seed-full", StringComparer.Ordinal))
+{
+    try
+    {
+        await FullShopSeedCommand.RunAsync(builder);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Seed OCS: {ex.GetBaseException().Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 
 // Local secrets are loaded in Development; explicit environment variables take precedence.
 if (builder.Environment.IsDevelopment())
