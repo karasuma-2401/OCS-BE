@@ -26,7 +26,6 @@ internal sealed class ContractPdfDocument : IDisposable
     {
         ["index"] = ("STT", 0.075, Align.Center),
         ["name"] = ("Tên hàng hóa", 0.355, Align.Left),
-        ["barcode"] = ("Mã hàng", 0.15, Align.Left),
         ["category"] = ("Danh mục", 0.15, Align.Left),
         ["size"] = ("Kích cỡ", 0.1, Align.Center),
         ["material"] = ("Chất liệu", 0.12, Align.Left),
@@ -330,7 +329,6 @@ internal sealed class ContractPdfDocument : IDisposable
             string Name() => string.Join("\n", new[]
             {
                 product.Name,
-                keys.Contains("barcode") ? null : $"Mã: {product.Barcode}",
                 Join(keys.Contains("category") ? null : category, brand),
                 string.IsNullOrWhiteSpace(product.Description) ? null : $"Mô tả: {product.Description.Trim()}"
             }.Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -338,7 +336,6 @@ internal sealed class ContractPdfDocument : IDisposable
             {
                 "index" => (index + 1).ToString(CultureInfo.InvariantCulture),
                 "name" => Name(),
-                "barcode" => product.Barcode,
                 "category" => category,
                 "size" => product.Size,
                 "material" => product.Material,
