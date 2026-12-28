@@ -66,4 +66,40 @@ public sealed class PermissionConfigurationTests
         Assert.All(actions, action => Assert.Contains(action.GetCustomAttributes<AuthorizeAttribute>(),
             attribute => attribute.Policy is not null && PermissionCatalog.KnownCodes.Contains(attribute.Policy)));
     }
+
+    [Fact]
+    public void SettlementsReadEndpointsAllowStaffWithPermissionWhileManageEndpointsStayAdminAndManagerOnly()
+    {
+        Assert.True(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsRead));
+        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsManage));
+
+        var controllerRoles = typeof(SettlementsController)
+            .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+            .Select(attribute => attribute.Roles)
+            .Where(roles => !string.IsNullOrWhiteSpace(roles))
+            .ToArray();
+        Assert.Contains("Admin,Manager,Staff", controllerRoles);
+
+        var actions = typeof(SettlementsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any())
+            .ToArray();
+
+        Assert.NotEmpty(actions);
+        foreach (var action in actions)
+        {
+            var attributes = action.GetCustomAttributes<AuthorizeAttribute>(inherit: true).ToArray();
+            var isRead = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsRead);
+            var isManage = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsManage);
+            Assert.True(isRead ^ isManage, $"Action {action.Name} should declare either SettlementsRead or SettlementsManage.");
+            if (isRead)
+            {
+                Assert.DoesNotContain(attributes, a => a.Roles == "Admin,Manager");
+            }
+            else
+            {
+                Assert.Contains(attributes, a => a.Roles == "Admin,Manager");
+            }
+        }
+    }
 }
