@@ -26,8 +26,8 @@ Incident states: `Pending`, `NeedsRecheck`, `Approved`, `Compensated`.
 
 | Role | Incident permissions | Settlement permissions |
 | --- | --- | --- |
-| Staff | `incidents.read`, `incidents.create` | No settlement access |
-| Manager | `incidents.read`, `incidents.create`, `incidents.review` | `settlements.read`, `settlements.manage` |
+| Staff | `incidents.read`, `incidents.create` | `settlements.read`, `settlements.create` (finished contracts only, no service fee) |
+| Manager | `incidents.read`, `incidents.create`, `incidents.review` | `settlements.read`, `settlements.create`, `settlements.manage` |
 | Admin | all incident and settlement permissions | all incident and settlement permissions |
 
 ## Endpoints
@@ -41,11 +41,11 @@ Incident states: `Pending`, `NeedsRecheck`, `Approved`, `Compensated`.
 | POST | `/api/incidents/{id}/resubmit` | `incidents.create` | Submit requested corrections |
 | POST | `/api/incidents/{id}/approve` | Manager/Admin + `incidents.review` | Approve compensation |
 | POST | `/api/incidents/{id}/request-recheck` | Manager/Admin + `incidents.review` | Return report for more evidence |
-| GET | `/api/settlements/contracts` | Manager/Admin + `settlements.read` | List contracts for settlement |
-| GET | `/api/settlements/contracts/{id}/preview` | Manager/Admin + `settlements.read` | Preview eligible payout lines |
-| POST | `/api/settlements/contracts/{id}/payouts` | `settlements.manage` | Create a payout batch |
-| GET | `/api/settlements/payouts` | Manager/Admin + `settlements.read` | List payout batches |
-| GET | `/api/settlements/payouts/{id}/history` | Manager/Admin + `settlements.read` | Read payout audit history |
+| GET | `/api/settlements/contracts` | `settlements.read` | List contracts for settlement |
+| GET | `/api/settlements/contracts/{id}/preview` | `settlements.read` | Preview eligible payout lines |
+| POST | `/api/settlements/contracts/{id}/payouts` | `settlements.create` | Create a pending payout; without `settlements.manage`, only for finished contracts and without a service fee |
+| GET | `/api/settlements/payouts` | `settlements.read` | List payout batches |
+| GET | `/api/settlements/payouts/{id}/history` | `settlements.read` | Read payout audit history |
 | PUT | `/api/settlements/payouts/{id}/service-fee` | `settlements.manage` | Edit a pending service fee with a reason |
 | PUT | `/api/settlements/payouts/{id}/payment` | `settlements.manage` | Edit pending recipient bank details with a reason |
 | POST | `/api/settlements/payouts/{id}/approve` | `settlements.manage` | Approve a payout batch |

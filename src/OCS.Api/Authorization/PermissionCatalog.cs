@@ -47,6 +47,7 @@ public static class PermissionCatalog
     public const string IncidentsCreate = "incidents.create";
     public const string IncidentsReview = "incidents.review";
     public const string SettlementsRead = "settlements.read";
+    public const string SettlementsCreate = "settlements.create";
     public const string SettlementsManage = "settlements.manage";
     public const string ReportsRead = "reports.read";
     public const string SettingsRead = "settings.read";
@@ -98,13 +99,14 @@ public static class PermissionCatalog
         new(IncidentsCreate, "Lập biên bản sự cố", "Ghi nhận sản phẩm hư hỏng hoặc thất lạc.", 37),
         new(IncidentsReview, "Duyệt biên bản sự cố", "Phê duyệt bồi thường hoặc yêu cầu kiểm tra lại.", 38),
         new(SettlementsRead, "Xem quyết toán", "Xem bảng kê và trạng thái giải ngân.", 39),
-        new(SettlementsManage, "Quản lý quyết toán", "Tạo và gửi lệnh chi trả cho người ký gửi.", 40),
+        new(SettlementsManage, "Quản lý quyết toán", "Duyệt, từ chối, điều chỉnh lệnh chi và ghi nhận giải ngân.", 40),
         new(ReportsRead, "Xem báo cáo tài chính", "Xem KPI, báo cáo doanh thu POS, hoa hồng ký gửi, lợi nhuận thu mua và xuất CSV.", 41),
         new(SettingsRead, "Xem cấu hình hệ thống", "Xem các tham số vận hành của cửa hàng.", 42),
         new(SettingsUpdate, "Sửa cấu hình hệ thống", "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.", 43),
         new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44),
         new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.", 45),
-        new(CatalogsManage, "Quản lý danh mục", "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.", 46)
+        new(CatalogsManage, "Quản lý danh mục", "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.", 46),
+        new(SettlementsCreate, "Lập lệnh chi", "Lập lệnh chi chờ duyệt cho hợp đồng đã kết thúc; không gồm duyệt và giải ngân.", 47)
     ];
 
     public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
@@ -116,7 +118,7 @@ public static class PermissionCatalog
     public static readonly IReadOnlySet<string> RequiredAdminCodes = new HashSet<string>(StringComparer.Ordinal)
     {
         ManagePermissions, ScreenSettings, AccountsRead, AccountsRoles, ScreenAccounts,
-        IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage,
+        IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage,
         ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead
     };
 
@@ -130,14 +132,14 @@ public static class PermissionCatalog
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
                 CatalogsManage, StoreInventory, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
-                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsManage, ReportsRead
+                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage, ReportsRead
             ],
             ["Staff"] =
             [
                 WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AppointmentsStaffRead, AppointmentsStaffUpdate,
                 AppointmentsStaffReception, CatalogsManage, ProductsCreate, ProductsRead, ProductsOffer, ProductsLocation, ExpiryRead, ExpiryReturn, ExpiryDonate, ScreenPos, ScreenInventory,
                 ScreenConsignment, ScreenCustomers, ScreenSettlement, ScreenReports,
-                IncidentsRead, IncidentsCreate
+                IncidentsRead, IncidentsCreate, SettlementsRead, SettlementsCreate
             ],
             ["Customer"] = [AppointmentsCreate, AppointmentsOwnRead, AppointmentsOwnCancel]
         };

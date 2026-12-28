@@ -96,6 +96,36 @@ public sealed class SettlementWorkflowTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 0, null)]
+    [InlineData(false, 50000, "SETTLEMENT.SERVICE_FEE_FORBIDDEN")]
+    [InlineData(true, 0, "SETTLEMENT.CONTRACT_NOT_FINISHED")]
+    public async Task StaffCreatesPendingPayoutOnlyForFinishedContractWithoutFee(bool midTerm, int fee, string? errorCode)
+    {
+        var (db, service, contract, _) = Setup(activeContract: midTerm);
+        await using (db)
+        {
+            if (midTerm)
+            {
+                var sold = await db.Products.SingleAsync();
+                var brand = await db.Brands.SingleAsync();
+                var onSale = new Product { Name = "Shirt", Barcode = "BC-ON-SALE", Size = "M", BrandId = sold.BrandId, CategoryId = sold.CategoryId };
+                onSale.AssignConsignmentTerms(contract.Id, 500000m, brand);
+                onSale.OfferForSale();
+                db.Add(onSale);
+                await db.SaveChangesAsync();
+            }
+
+            var created = await service.CreatePayoutAsync(contract.Id, Guid.NewGuid(),
+                new CreatePayoutRequest(fee, fee > 0 ? "Phí đóng gói" : null), default, finalSettlementOnly: true);
+
+            Assert.Equal(errorCode is null, created.IsSuccess);
+            if (errorCode is null) Assert.Equal("Pending", created.Data!.Status);
+            else Assert.Equal(errorCode, created.Error!.Code);
+            Assert.Equal(errorCode is null ? 1 : 0, await db.Payouts.CountAsync());
+        }
+    }
+
     [Fact]
     public async Task RejectionPreservesOldStatementAndReleasesSourcesForNewPayout()
     {

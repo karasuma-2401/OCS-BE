@@ -26,7 +26,7 @@ public sealed class PermissionConfigurationTests
     [Fact]
     public void AdminRightsAreReservedAndStaffCannotGainAccountManagement()
     {
-        Assert.Equal(15, PermissionCatalog.RequiredAdminCodes.Count);
+        Assert.Equal(16, PermissionCatalog.RequiredAdminCodes.Count);
         Assert.Contains(PermissionCatalog.ScreenPos, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.ScreenAccounts, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.AccountsRead, PermissionCatalog.DefaultsFor("Manager"));
@@ -71,7 +71,13 @@ public sealed class PermissionConfigurationTests
     public void SettlementsReadEndpointsAllowStaffWithPermissionWhileManageEndpointsStayAdminAndManagerOnly()
     {
         Assert.True(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsRead));
+        Assert.True(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsCreate));
         Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsManage));
+        Assert.Contains(PermissionCatalog.SettlementsRead, PermissionCatalog.DefaultsFor("Staff"));
+        Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Staff"));
+        Assert.DoesNotContain(PermissionCatalog.SettlementsManage, PermissionCatalog.DefaultsFor("Staff"));
+        Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Manager"));
+        Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Admin"));
 
         var controllerRoles = typeof(SettlementsController)
             .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
@@ -89,6 +95,11 @@ public sealed class PermissionConfigurationTests
         foreach (var action in actions)
         {
             var attributes = action.GetCustomAttributes<AuthorizeAttribute>(inherit: true).ToArray();
+            if (action.Name == nameof(SettlementsController.CreatePayout))
+            {
+                Assert.Equal(PermissionCatalog.SettlementsCreate, Assert.Single(attributes).Policy);
+                continue;
+            }
             var isRead = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsRead);
             var isManage = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsManage);
             Assert.True(isRead ^ isManage, $"Action {action.Name} should declare either SettlementsRead or SettlementsManage.");

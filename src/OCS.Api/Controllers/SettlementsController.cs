@@ -24,10 +24,14 @@ public sealed class SettlementsController(SettlementService settlements) : Contr
         (await settlements.PreviewAsync(contractId, ct)).ToActionResult(this);
 
     [HttpPost("contracts/{contractId:guid}/payouts")]
-    [Authorize(Roles = "Admin,Manager")]
-    [Authorize(Policy = PermissionCatalog.SettlementsManage)]
-    public async Task<IActionResult> CreatePayout(Guid contractId, CreatePayoutRequest request, CancellationToken ct) =>
-        Actor() is Guid actor ? (await settlements.CreatePayoutAsync(contractId, actor, request, ct)).ToActionResult(this) : Unauthorized();
+    [Authorize(Policy = PermissionCatalog.SettlementsCreate)]
+    public async Task<IActionResult> CreatePayout(Guid contractId, CreatePayoutRequest request,
+        [FromServices] IAuthorizationService authorization, CancellationToken ct)
+    {
+        if (Actor() is not Guid actor) return Unauthorized();
+        var canManage = (await authorization.AuthorizeAsync(User, PermissionCatalog.SettlementsManage)).Succeeded;
+        return (await settlements.CreatePayoutAsync(contractId, actor, request, ct, finalSettlementOnly: !canManage)).ToActionResult(this);
+    }
 
     [HttpGet("payouts")]
     [Authorize(Policy = PermissionCatalog.SettlementsRead)]
