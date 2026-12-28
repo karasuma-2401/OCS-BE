@@ -81,7 +81,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             .Where(c => customerIds.Contains(c.Id))
             .ToDictionaryAsync(c => c.Id, cancellationToken);
 
-        var template = ContractTemplateLibrary.Standard();
+        var template = FullShopContractTemplate.Create();
         template.IsActive = true;
         template.Version = Guid.NewGuid();
         dbContext.ContractTemplates.Add(template);

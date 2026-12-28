@@ -4,6 +4,7 @@ using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Context.Interceptors;
 using OCS.Api.Context.Seeds;
+using OCS.Api.Entities;
 using OCS.Api.Models.Reports;
 using OCS.Api.Services;
 
@@ -96,6 +97,22 @@ public sealed class FullShopSeederTests
             var snapshotCount = json.RootElement.GetProperty("products").GetArrayLength();
             Assert.Equal(d.Contract.ActualItemCount, snapshotCount);
             Assert.Equal(d.Contract.Products.Count, d.Contract.ActualItemCount);
+        });
+
+        // Mẫu hợp đồng 10 điều được áp dụng ngay và mọi hợp đồng mẫu dùng nội dung đó
+        var template = Assert.Single(await db.ContractTemplates.ToListAsync());
+        Assert.True(template.IsActive);
+        Assert.Equal("HỢP ĐỒNG KÝ GỬI HÀNG THỜI TRANG", template.Title);
+        var content = ContractContent.Parse(template.ContentJson)!;
+        // Các trường cửa hàng do migration tạo nên DB trong bộ nhớ không có sẵn.
+        var storeFields = new[] { "store.name", "store.address", "store.phone", "store.taxCode", "store.place" }.Select(key => new ContractField { Key = key }).ToList();
+        Assert.Null(ContractContent.Validate(content, storeFields));
+        Assert.Empty(ContractContent.Missing(content));
+        Assert.All(docs, d =>
+        {
+            Assert.Equal(template.Title, d.Contract.TemplateTitleSnapshot);
+            Assert.Contains("tỷ lệ phí rút sớm 10% trên hợp đồng", d.Terms);
+            Assert.Contains("ĐIỀU 10. ĐIỀU KHOẢN CHUNG", d.Terms);
         });
 
         // Accounting & payout totals
