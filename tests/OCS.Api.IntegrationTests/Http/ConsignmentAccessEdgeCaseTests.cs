@@ -13,7 +13,7 @@ namespace OCS.Api.IntegrationTests;
 public sealed class ConsignmentAccessEdgeCaseTests
 {
     [Fact]
-    public async Task OtherCustomerAndStaffCannotReadOrChangeOwnersPayoutAndContract()
+    public async Task OtherCustomersAreIsolatedAndStaffCanReadButNotApproveOrDisbursePayouts()
     {
         await using var factory = new ConsignmentHappyPathFactory();
         await factory.SeedAsync();
@@ -73,13 +73,37 @@ public sealed class ConsignmentAccessEdgeCaseTests
         using var outsiderList = await outsider.GetAsync("/api/customer/payouts");
         Assert.Equal("[]", await outsiderList.Content.ReadAsStringAsync());
 
-        foreach (var client in new[] { owner, outsider, staff })
+        foreach (var client in new[] { owner, outsider })
         {
             using var read = await client.GetAsync($"/api/settlements/payouts/{payout.Id}");
             Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
             using var approve = await SendAsync(client, HttpMethod.Post, $"/api/settlements/payouts/{payout.Id}/approve", new { });
             Assert.Equal(HttpStatusCode.Forbidden, approve.StatusCode);
         }
+        using var staffRead = await staff.GetAsync($"/api/settlements/payouts/{payout.Id}");
+        Assert.Equal(HttpStatusCode.OK, staffRead.StatusCode);
+        foreach (var (method, action, body) in new (HttpMethod, string, object)[]
+        {
+            (HttpMethod.Post, "approve", new { }),
+            (HttpMethod.Post, "reject", new { reason = "Không hợp lệ" }),
+            (HttpMethod.Put, "payment", new { bankCode = "ACB", bankAccountNumber = "1", bankAccountHolder = "A", reason = "Đổi" }),
+            (HttpMethod.Put, "service-fee", new { serviceFee = 0, reason = "Đổi" }),
+            (HttpMethod.Post, "transfer", new { proofUrl = "x", bankTransactionReference = "x" })
+        })
+        {
+            using var response = await SendAsync(staff, method, $"/api/settlements/payouts/{payout.Id}/{action}", body);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+        // Staff reaches payout creation: this contract is already settled, so the state check answers, not authorization.
+        using var staffCreate = await SendAsync(staff, HttpMethod.Post, $"/api/settlements/contracts/{contractId}/payouts", new { serviceFee = 0 });
+        Assert.Equal(HttpStatusCode.Conflict, staffCreate.StatusCode);
+        using var staffCreateWithFee = await SendAsync(staff, HttpMethod.Post, $"/api/settlements/contracts/{contractId}/payouts",
+            new { serviceFee = 1000, serviceFeeDescription = "Phí" });
+        Assert.Equal(HttpStatusCode.Forbidden, staffCreateWithFee.StatusCode);
+        Assert.Contains("SETTLEMENT.SERVICE_FEE_FORBIDDEN", await staffCreateWithFee.Content.ReadAsStringAsync());
+        using var managerCreateWithFee = await SendAsync(manager, HttpMethod.Post, $"/api/settlements/contracts/{contractId}/payouts",
+            new { serviceFee = 1000, serviceFeeDescription = "Phí" });
+        Assert.Equal(HttpStatusCode.Conflict, managerCreateWithFee.StatusCode);
         using var anonymousRead = await anonymous.GetAsync($"/api/customer/payouts/{payout.Id}");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymousRead.StatusCode);
 

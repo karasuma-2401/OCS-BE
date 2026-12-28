@@ -125,7 +125,7 @@ Sơ đồ được lưu dưới dạng PlantUML tại [diagrams/use-case-overvie
 
 | Thuộc tính | Mô tả |
 | --- | --- |
-| Tác nhân | Quản lý (`Manager`), Người ký gửi (`Customer`) |
+| Tác nhân | Nhân viên (`Staff`), Quản lý (`Manager`), Người ký gửi (`Customer`) |
 | Kích hoạt | Đợt ký gửi đã hết hạn hoặc mọi sản phẩm trong đợt đã được xử lý. |
 | Điều kiện trước | Không còn sản phẩm `OnSale` hay sự cố chưa xử lý; POS đã đồng bộ các giao dịch liên quan. |
 | Kết quả | Phiếu giải ngân hoàn tất và hợp đồng/đợt ký gửi chuyển `Completed`. |
@@ -135,7 +135,7 @@ Sơ đồ được lưu dưới dạng PlantUML tại [diagrams/use-case-overvie
 1. Hệ thống tổng hợp doanh thu và tạo bảng quyết toán.
 2. Hệ thống tính hoa hồng theo từng món đã bán.
 3. Tiền thực nhận = tổng giá bán món `Sold` − tổng hoa hồng − phí dịch vụ (nếu có) + tiền bồi thường (nếu có).
-4. Quản lý kiểm tra, duyệt lệnh chi, chuyển khoản và tải chứng từ.
+4. Nhân viên hoặc quản lý lập lệnh chi; quản lý kiểm tra, duyệt lệnh chi, chuyển khoản và tải chứng từ.
 5. Hệ thống gửi thông báo kèm biên lai cho người ký gửi.
 6. Người ký gửi xác nhận đã nhận tiền. Nếu không có phản hồi sau thời gian cấu hình, hệ thống tự xác nhận.
 7. Hệ thống chốt sổ, chuyển đợt ký gửi sang `Completed`.

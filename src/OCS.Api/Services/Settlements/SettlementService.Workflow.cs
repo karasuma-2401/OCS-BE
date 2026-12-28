@@ -10,12 +10,19 @@ namespace OCS.Api.Services;
 
 public sealed partial class SettlementService
 {
-    public async Task<Result<PayoutDto>> CreatePayoutAsync(Guid contractId, Guid actor, CreatePayoutRequest request, CancellationToken ct)
+    /// <param name="finalSettlementOnly">
+    /// Restricts callers without settlements.manage to finished contracts and leaves the service fee to the manager.
+    /// </param>
+    public async Task<Result<PayoutDto>> CreatePayoutAsync(Guid contractId, Guid actor, CreatePayoutRequest request, CancellationToken ct,
+        bool finalSettlementOnly = false)
     {
         if (request.ServiceFee < 0 || decimal.Round(request.ServiceFee, 2) != request.ServiceFee || request.ServiceFee > 9999999999999999m ||
             request.ServiceFeeDescription?.Length > 1000 ||
             (request.ServiceFee > 0 && string.IsNullOrWhiteSpace(request.ServiceFeeDescription)))
             return Invalid<PayoutDto>("SETTLEMENT.SERVICE_FEE", "Phí dịch vụ phải không âm, tối đa 2 chữ số thập phân; cần mô tả khi thu phí.");
+        if (finalSettlementOnly && request.ServiceFee > 0)
+            return Result.Failure<PayoutDto>(ApplicationError.Forbidden("SETTLEMENT.SERVICE_FEE_FORBIDDEN",
+                "Chỉ quản lý được nhập phí dịch vụ. Hãy lập lệnh chi không kèm phí."));
         await using var tx = db.Database.IsRelational()
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         var contract = await db.ConsignmentContracts
@@ -23,6 +30,9 @@ public sealed partial class SettlementService
             .SingleOrDefaultAsync(x => x.Id == contractId, ct);
         if (contract is null) return Missing<PayoutDto>();
         var (salesLines, compLines, isMidTerm) = await SplitEligibleLinesAsync(contractId, ct);
+        if (finalSettlementOnly && isMidTerm)
+            return Result.Failure<PayoutDto>(ApplicationError.Forbidden("SETTLEMENT.CONTRACT_NOT_FINISHED",
+                "Nhân viên chỉ được lập lệnh chi khi hợp đồng đã hết hạn hoặc toàn bộ sản phẩm đã xử lý."));
         var blockReason = await GetBlockReasonAsync(contractId, ct, compLines.Count > 0);
         if (blockReason is not null) return Conflict<PayoutDto>(blockReason);
         var lines = isMidTerm ? compLines : [.. salesLines, .. compLines];
