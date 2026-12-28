@@ -2383,6 +2383,13 @@ namespace OCS.Api.Context.Migrations
                             Code = "settlements.create",
                             Description = "Lập lệnh chi chờ duyệt cho hợp đồng đã kết thúc; không gồm duyệt và giải ngân.",
                             Name = "Lập lệnh chi"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000048"),
+                            Code = "contracts.default-duration.update",
+                            Description = "Đổi số ngày điền sẵn khi lập hợp đồng ký gửi; hợp đồng đã tạo không thay đổi.",
+                            Name = "Sửa thời hạn ký gửi mặc định"
                         });
                 });
 
@@ -2746,6 +2753,16 @@ namespace OCS.Api.Context.Migrations
                     b.ToTable("RolePermissions", (string)null);
 
                     b.HasData(
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000048")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000048")
+                        },
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),

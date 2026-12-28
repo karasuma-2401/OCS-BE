@@ -53,6 +53,7 @@ public static class PermissionCatalog
     public const string SettingsRead = "settings.read";
     public const string SettingsUpdate = "settings.update";
     public const string AuditLogsRead = "audit_logs.read";
+    public const string ContractDurationUpdate = "contracts.default-duration.update";
 
     public static readonly IReadOnlyList<PermissionDefinition> All =
     [
@@ -106,7 +107,8 @@ public static class PermissionCatalog
         new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44),
         new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.", 45),
         new(CatalogsManage, "Quản lý danh mục", "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.", 46),
-        new(SettlementsCreate, "Lập lệnh chi", "Lập lệnh chi chờ duyệt cho hợp đồng đã kết thúc; không gồm duyệt và giải ngân.", 47)
+        new(SettlementsCreate, "Lập lệnh chi", "Lập lệnh chi chờ duyệt cho hợp đồng đã kết thúc; không gồm duyệt và giải ngân.", 47),
+        new(ContractDurationUpdate, "Sửa thời hạn ký gửi mặc định", "Đổi số ngày điền sẵn khi lập hợp đồng ký gửi; hợp đồng đã tạo không thay đổi.", 48)
     ];
 
     public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
@@ -119,7 +121,7 @@ public static class PermissionCatalog
     {
         ManagePermissions, ScreenSettings, AccountsRead, AccountsRoles, ScreenAccounts,
         IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage,
-        ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead
+        ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead, ContractDurationUpdate
     };
 
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultRolePermissions =
@@ -132,7 +134,7 @@ public static class PermissionCatalog
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
                 CatalogsManage, StoreInventory, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
-                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage, ReportsRead
+                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage, ReportsRead, ContractDurationUpdate
             ],
             ["Staff"] =
             [
@@ -161,7 +163,7 @@ public static class PermissionCatalog
             && permissionCode != AppointmentsCreate && !AdminOnly.Contains(permissionCode)
             && !permissionCode.StartsWith("accounts.", StringComparison.Ordinal)
             && permissionCode != IncidentsReview && permissionCode != SettlementsManage
-            && permissionCode != ReportsRead
+            && permissionCode != ReportsRead && permissionCode != ContractDurationUpdate
             && permissionCode != ScreenAccounts && permissionCode != ExpiryMarkUnclaimed,
         _ => false
     });
