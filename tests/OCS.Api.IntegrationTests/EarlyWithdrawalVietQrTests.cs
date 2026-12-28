@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OCS.Api.Configuration;
 using OCS.Api.Consts;
@@ -22,14 +20,7 @@ public sealed partial class EarlyWithdrawalTests
             ReferencePrefix = "OCS",
             ExpiryMinutes = 10
         });
-        return new(db, new VietQrQuickLinkAdapter(options), options, TimeProvider.System, new QrEnvironment());
-    }
-    private sealed class QrEnvironment : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "Tests";
-        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        return new(db, new VietQrQuickLinkAdapter(options), options, TimeProvider.System);
     }
     private static VietQrWebhookPayloadDto Incoming(WithdrawalVietQrSessionDto session, decimal amount) =>
         new(Content: session.PaymentReference, TransferType: "in", TransferAmount: amount, ReferenceCode: "BANK-" + session.TransactionId);
@@ -49,7 +40,6 @@ public sealed partial class EarlyWithdrawalTests
         Assert.Empty(await db.SaleInvoices.ToListAsync());
         Assert.Null((await db.FinancialTransactions.SingleAsync()).SaleInvoiceId);
         Assert.False((await qr.GetWithdrawalStatusAsync(Guid.NewGuid(), session.TransactionId, employee)).IsSuccess);
-        Assert.False((await qr.SimulateWebhookAsync(session.TransactionId)).IsSuccess);
         Assert.False((await service.PayAsync(row.Id, employee, new(row.TotalPenaltyAmount, "Cash", null), default)).IsSuccess);
         Assert.False((await service.RejectAsync(row.Id, employee, new("Reject"), default)).IsSuccess);
         Assert.False((await qr.ProcessWebhookAsync(Incoming(session, row.TotalPenaltyAmount - 1))).IsSuccess);

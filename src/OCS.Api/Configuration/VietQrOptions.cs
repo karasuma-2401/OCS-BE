@@ -13,5 +13,4 @@ public sealed class VietQrOptions
     public string ReferencePrefix { get; set; } = "OCS";
     public string QuickLinkBaseUrl { get; set; } = "https://img.vietqr.io/image";
     public string WebhookSecret { get; set; } = string.Empty;
-    public bool EnableWebhookSimulation { get; set; }
 }

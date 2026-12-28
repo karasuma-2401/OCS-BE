@@ -1,7 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OCS.Api.Authorization;
 using OCS.Api.Common;
@@ -267,24 +265,6 @@ public sealed class VietQrPaymentTests
         }
     }
 
-    [Fact]
-    public async Task SimulateWebhookCompletesPaymentInDevelopmentEnvironment()
-    {
-        var clock = new FakeClock(new DateTimeOffset(2026, 11, 8, 14, 0, 0, TimeSpan.Zero));
-        var (db, employeeId, invoice, service) = await CreateTestHarnessAsync(clock);
-        await using (db)
-        {
-            var initiated = await service.InitiateAsync(employeeId, new InitiateVietQrPaymentRequest(invoice.Id));
-            Assert.True(initiated.IsSuccess);
-
-            var simulated = await service.SimulateWebhookAsync(initiated.Data!.TransactionId);
-            Assert.True(simulated.IsSuccess);
-            Assert.Equal("Success", simulated.Data!.Status);
-            Assert.Equal("Paid", simulated.Data.InvoicePaymentStatus);
-            Assert.False(simulated.Data.IsExpired);
-        }
-    }
-
     private static async Task<(AppDbContext Db, Guid EmployeeId, SaleInvoice Invoice, VietQrPaymentService Service)> CreateTestHarnessAsync(
         TimeProvider timeProvider)
     {
@@ -348,23 +328,13 @@ public sealed class VietQrPaymentTests
             AccountHolderName = "CUA HANG KY GUI OCS",
             Template = "compact2",
             ExpiryMinutes = 10,
-            ReferencePrefix = "OCS",
-            EnableWebhookSimulation = true
+            ReferencePrefix = "OCS"
         });
 
         var adapter = new VietQrQuickLinkAdapter(vietQrOptions);
-        var env = new FakeHostEnvironment { EnvironmentName = Environments.Development };
-        var service = new VietQrPaymentService(db, adapter, vietQrOptions, timeProvider, env);
+        var service = new VietQrPaymentService(db, adapter, vietQrOptions, timeProvider);
 
         return (db, employeeId, invoice, service);
-    }
-
-    private sealed class FakeHostEnvironment : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "OCS.Api.Tests";
-        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private sealed class FakeClock(DateTimeOffset initialUtcNow) : TimeProvider

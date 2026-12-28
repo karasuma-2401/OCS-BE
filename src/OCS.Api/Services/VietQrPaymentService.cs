@@ -17,8 +17,7 @@ public sealed partial class VietQrPaymentService(
     AppDbContext db,
     IPaymentGatewayAdapter paymentGatewayAdapter,
     IOptions<VietQrOptions> options,
-    TimeProvider timeProvider,
-    IHostEnvironment environment) : IVietQrPaymentService
+    TimeProvider timeProvider) : IVietQrPaymentService
 {
     private const string ReferenceAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -455,60 +454,6 @@ public sealed partial class VietQrPaymentService(
             ApplicationError.NotFound(
                 "POS.PAYMENT_NOT_FOUND",
                 $"Không tìm thấy giao dịch VietQR khớp với mã tham chiếu '{firstExtractedReference}'."));
-    }
-
-    public async Task<Result<VietQrPaymentSessionDto>> SimulateWebhookAsync(
-        Guid transactionId,
-        CancellationToken cancellationToken = default)
-    {
-        var isSimulationAllowed = options.Value.EnableWebhookSimulation
-            || environment.IsDevelopment()
-            || environment.IsEnvironment("Testing");
-
-        if (!isSimulationAllowed)
-        {
-            return Result.Failure<VietQrPaymentSessionDto>(
-                ApplicationError.Forbidden(
-                    "POS.SIMULATION_DISABLED",
-                    "Chế độ giả lập Webhook chỉ khả dụng trong môi trường Development/Sandbox."));
-        }
-
-        if (transactionId == Guid.Empty)
-        {
-            return Result.Failure<VietQrPaymentSessionDto>(
-                ApplicationError.Validation("POS.INVALID_TRANSACTION_ID", "Mã giao dịch thanh toán không hợp lệ."));
-        }
-
-        var transaction = await db.FinancialTransactions
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.Id == transactionId && x.PaymentMethod == PaymentMethod.VietQr,
-                cancellationToken);
-
-        if (transaction is null || transaction.SaleInvoiceId is null || string.IsNullOrWhiteSpace(transaction.PaymentReference))
-        {
-            return Result.Failure<VietQrPaymentSessionDto>(
-                ApplicationError.NotFound("POS.PAYMENT_NOT_FOUND", "Không tìm thấy giao dịch thanh toán VietQR."));
-        }
-
-        var now = timeProvider.GetUtcNow();
-        var simulatedWebhook = new VietQrWebhookPayloadDto(
-            Gateway: transaction.BankCode ?? options.Value.BankCode,
-            TransactionDate: now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-            AccountNumber: transaction.BankAccountNumber ?? options.Value.AccountNumber,
-            Code: transaction.PaymentReference,
-            Content: $"CHUYEN KHOAN {transaction.PaymentReference}",
-            TransferType: "in",
-            TransferAmount: transaction.Amount,
-            ReferenceCode: $"SIM-{transaction.BankCode ?? "MB"}-{now:yyyyMMddHHmmss}");
-
-        var webhookResult = await ProcessWebhookAsync(simulatedWebhook, cancellationToken);
-        if (!webhookResult.IsSuccess)
-        {
-            return Result.Failure<VietQrPaymentSessionDto>(webhookResult.Error!);
-        }
-
-        return await GetStatusAsync(transactionId, cancellationToken);
     }
 
     private static ApplicationError PaymentConflict() => ApplicationError.Conflict(

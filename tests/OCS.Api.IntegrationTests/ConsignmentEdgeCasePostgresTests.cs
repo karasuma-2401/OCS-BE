@@ -3,8 +3,6 @@ using Amazon.S3;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OCS.Api.Configuration;
 using OCS.Api.Consts;
@@ -348,15 +346,7 @@ public sealed class ConsignmentEdgeCasePostgresTests
     private static VietQrPaymentService QrService(AppDbContext db)
     {
         var options = Options.Create(new VietQrOptions { BankCode = "MB", AccountNumber = "123456789", AccountHolderName = "QA STORE", ReferencePrefix = "OCS" });
-        return new(db, new VietQrQuickLinkAdapter(options), options, TimeProvider.System, new TestEnvironment());
-    }
-
-    private sealed class TestEnvironment : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = "Testing";
-        public string ApplicationName { get; set; } = "OCS.Api.Tests";
-        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        return new(db, new VietQrQuickLinkAdapter(options), options, TimeProvider.System);
     }
 
     private static AppDbContext Context(TestDatabase database, SaveGate gate) => new(

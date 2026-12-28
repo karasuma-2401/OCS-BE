@@ -2,8 +2,6 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OCS.Api.Configuration;
 using OCS.Api.Consts;
@@ -181,14 +179,12 @@ public sealed class PosVietQrCartCheckoutTests
             AccountHolderName = "CUA HANG KY GUI OCS",
             Template = "compact2",
             ExpiryMinutes = 10,
-            ReferencePrefix = "OCS",
-            EnableWebhookSimulation = true
+            ReferencePrefix = "OCS"
         });
 
         var adapter = new VietQrQuickLinkAdapter(vietQrOptions);
-        var env = new FakeHostEnvironment();
         var posService = new PosService(db);
-        var vietQrService = new VietQrPaymentService(db, adapter, vietQrOptions, TimeProvider.System, env);
+        var vietQrService = new VietQrPaymentService(db, adapter, vietQrOptions, TimeProvider.System);
 
         var controller = new PosController(posService, vietQrService)
         {
@@ -206,13 +202,5 @@ public sealed class PosVietQrCartCheckoutTests
         };
 
         return (db, employeeId, [p1, p2], controller);
-    }
-
-    private sealed class FakeHostEnvironment : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "OCS.Api.Tests";
-        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }
