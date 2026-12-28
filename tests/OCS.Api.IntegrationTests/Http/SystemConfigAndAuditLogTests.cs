@@ -148,18 +148,35 @@ public sealed class SystemConfigAndAuditLogTests
     }
 
     [Theory]
-    [InlineData("Admin", 45, HttpStatusCode.OK)]
-    [InlineData("Manager", 45, HttpStatusCode.Forbidden)]
-    [InlineData("Manager", 30, HttpStatusCode.OK)]
-    [InlineData("Staff", 30, HttpStatusCode.Forbidden)]
-    public async Task ContractDefaultsKeepTheDurationForSystemSettingEditors(string role, int days, HttpStatusCode expected)
+    [InlineData("Admin", 45, true, HttpStatusCode.OK)]
+    [InlineData("Manager", 45, true, HttpStatusCode.OK)]
+    [InlineData("Manager", 45, false, HttpStatusCode.Forbidden)]
+    [InlineData("Manager", 30, false, HttpStatusCode.OK)]
+    [InlineData("Staff", 30, true, HttpStatusCode.Forbidden)]
+    public async Task ContractDefaultDurationFollowsItsOwnPermission(string role, int days, bool granted, HttpStatusCode expected)
     {
+        // Quyền được tính từ vai trò của tài khoản trong database, không phải từ header.
+        var accountId = Guid.NewGuid();
         await using var factory = CreateFactory();
         await using (var scope = factory.Services.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreatedAsync();
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            db.AddRange(
+                new Account { Id = accountId, FullName = role, PhoneNumber = "0900000021" },
+                new AccountRole { AccountId = accountId, RoleId = await db.Roles.Where(x => x.Code == role).Select(x => x.Id).SingleAsync() });
+            await db.SaveChangesAsync();
+            if (!granted)
+            {
+                db.RolePermissions.RemoveRange(db.RolePermissions.Where(x =>
+                    x.Role.Code == role && x.Permission.Code == PermissionCatalog.ContractDurationUpdate));
+                Assert.Equal(1, await db.SaveChangesAsync());
+            }
+        }
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Add("X-Test-Bypass-Csrf", "true");
         client.DefaultRequestHeaders.Add("X-Test-Role", role);
+        client.DefaultRequestHeaders.Add("X-Test-UserId", accountId.ToString());
         using var read = await client.GetAsync("/api/contract-defaults");
         var version = role == "Staff" ? "" : (await read.Content.ReadFromJsonAsync<ContractDefaultsDto>())!.Version;
         using var saved = await client.PutAsJsonAsync("/api/contract-defaults", new UpdateContractDefaultsRequest(days, "Donate", version));
@@ -270,6 +287,9 @@ public sealed class SystemConfigAndAuditLogTests
         Assert.Contains(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Admin"));
         Assert.Contains(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Admin"));
         Assert.DoesNotContain(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Manager"));
+        Assert.Contains(PermissionCatalog.ContractDurationUpdate, PermissionCatalog.DefaultsFor("Manager"));
+        Assert.True(PermissionCatalog.CanAssign("Manager", PermissionCatalog.ContractDurationUpdate));
+        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.ContractDurationUpdate));
         Assert.DoesNotContain(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Staff"));
 
         await using var factory = CreateFactory();
