@@ -241,7 +241,7 @@ public sealed class ContractServiceTests
         Assert.Equal("Return", created.Data.ExpiryHandling);
         Assert.True((await service.GetAsync(created.Data.Id, default)).IsSuccess);
         Assert.Equal("CONTRACT.ALREADY_EXISTS", (await service.CreateAsync(request with { Signature = request.Signature ?? new ContractImageRequest { ContentType = "image/png", Data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } }, employee.Id, default)).Error!.Code);
-        Assert.Equal(AppointmentStatus.CheckedIn, (await db.Appointments.SingleAsync()).Status);
+        Assert.Equal(AppointmentStatus.Completed, (await db.Appointments.SingleAsync()).Status);
         Assert.Equal(1, await db.ConsignmentContracts.CountAsync());
     }
 

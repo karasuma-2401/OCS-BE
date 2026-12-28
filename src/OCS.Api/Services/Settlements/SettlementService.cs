@@ -315,14 +315,12 @@ public sealed partial class SettlementService(AppDbContext db, TimeProvider cloc
 
     public async Task<Result<IReadOnlyList<PayoutDto>>> ListPayoutsAsync(CancellationToken ct)
     {
-        await CompleteExpiredAsync(ct);
         var payouts = await Payouts().AsNoTracking().OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
         return Result.Success<IReadOnlyList<PayoutDto>>(payouts.Select(Map).ToArray());
     }
 
     public async Task<Result<PayoutDto>> PayoutDetailAsync(Guid id, CancellationToken ct)
     {
-        await CompleteExpiredAsync(ct);
         var payout = await Payouts().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         return payout is null ? Missing<PayoutDto>() : Result.Success(Map(payout));
     }

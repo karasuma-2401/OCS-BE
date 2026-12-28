@@ -12,7 +12,6 @@ public sealed partial class SettlementService
 {
     public async Task<Result<IReadOnlyList<PayoutDto>>> CustomerPayoutsAsync(Guid customerId, CancellationToken ct)
     {
-        await CompleteExpiredAsync(ct);
         var rows = await Payouts().AsNoTracking().Where(x => x.ConsignmentContract.CustomerId == customerId &&
                 (x.Status == PayoutStatus.Transferred || x.Status == PayoutStatus.Completed))
             .OrderByDescending(x => x.CreatedAt).ToArrayAsync(ct);
@@ -21,7 +20,6 @@ public sealed partial class SettlementService
 
     public async Task<Result<PayoutDto>> CustomerPayoutDetailAsync(Guid id, Guid customerId, CancellationToken ct)
     {
-        await CompleteExpiredAsync(ct);
         var payout = await Payouts().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id &&
             x.ConsignmentContract.CustomerId == customerId && (x.Status == PayoutStatus.Transferred || x.Status == PayoutStatus.Completed), ct);
         return payout is null ? Missing<PayoutDto>() : Result.Success(Map(payout));

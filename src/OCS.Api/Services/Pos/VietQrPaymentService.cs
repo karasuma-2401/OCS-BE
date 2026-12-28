@@ -352,6 +352,9 @@ public sealed partial class VietQrPaymentService(
         var now = timeProvider.GetUtcNow();
         var anyExtractedReference = false;
         string? firstExtractedReference = null;
+        Result<VietQrWebhookProcessResultDto>? lastSuccess = null;
+        Result<VietQrWebhookProcessResultDto>? firstFailure = null;
+        var processedCount = 0;
 
         foreach (var item in candidateItems)
         {
@@ -388,12 +391,21 @@ public sealed partial class VietQrPaymentService(
             if (transaction?.EarlyWithdrawal is not null)
             {
                 var (result, withdrawalNotices) = await ReconcileWithdrawalWebhookAsync(transaction, item, now, cancellationToken);
-                if (!result.IsSuccess) return result;
+                if (!result.IsSuccess)
+                {
+                    firstFailure ??= result;
+                    continue;
+                }
                 if (!await SavePaymentAsync(reconciliation, cancellationToken))
-                    return Result.Failure<VietQrWebhookProcessResultDto>(WithdrawalQrConflict());
+                {
+                    firstFailure ??= Result.Failure<VietQrWebhookProcessResultDto>(WithdrawalQrConflict());
+                    continue;
+                }
                 if (withdrawalNotices.Count > 0)
                     await NotificationHelper.DispatchAllAsync(notifications, withdrawalNotices, cancellationToken);
-                return result;
+                processedCount++;
+                lastSuccess = result;
+                continue;
             }
 
             if (transaction is null || transaction.SaleInvoice is null)
@@ -405,7 +417,8 @@ public sealed partial class VietQrPaymentService(
             if (transaction.Status == FinancialTransactionStatus.Success
                 && invoice.PaymentStatus == InvoicePaymentStatus.Paid)
             {
-                return Result.Success(new VietQrWebhookProcessResultDto(
+                processedCount++;
+                lastSuccess = Result.Success(new VietQrWebhookProcessResultDto(
                     Processed: true,
                     AlreadyPaid: true,
                     PaymentReference: transaction.PaymentReference!,
@@ -414,15 +427,17 @@ public sealed partial class VietQrPaymentService(
                     InvoiceNumber: invoice.InvoiceNumber,
                     InvoicePaymentStatus: invoice.PaymentStatus.ToString(),
                     Message: "Giao dịch đã được đối soát thành công trước đó."));
+                continue;
             }
 
             var receivedAmount = item.TransferAmount ?? item.Amount ?? 0m;
             if (receivedAmount < transaction.Amount)
             {
-                return Result.Failure<VietQrWebhookProcessResultDto>(
+                firstFailure ??= Result.Failure<VietQrWebhookProcessResultDto>(
                     ApplicationError.Validation(
                         "POS.UNDERPAID_AMOUNT",
                         $"Số tiền chuyển khoản nhận được ({receivedAmount:0.##}) nhỏ hơn số tiền cần thanh toán ({transaction.Amount:0.##})."));
+                continue;
             }
 
             var bankRef = FirstNonEmpty(
@@ -433,15 +448,22 @@ public sealed partial class VietQrPaymentService(
                 $"WH-{now:yyyyMMddHHmmss}");
 
             if (await HasUnavailableProductsAsync(invoice, now, cancellationToken))
-                return Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict(
+            {
+                firstFailure ??= Result.Failure<VietQrWebhookProcessResultDto>(ApplicationError.Conflict(
                     "POS.PAYMENT_PRODUCT_CONFLICT", "Đã nhận thanh toán cho sản phẩm không còn bán được; cần đối soát thủ công."));
+                continue;
+            }
             var soldNotifications = await CompletePaymentReconciliationAsync(transaction, invoice, bankRef, now, cancellationToken);
             if (!await SavePaymentAsync(reconciliation, cancellationToken))
-                return Result.Failure<VietQrWebhookProcessResultDto>(PaymentConflict());
+            {
+                firstFailure ??= Result.Failure<VietQrWebhookProcessResultDto>(PaymentConflict());
+                continue;
+            }
             if (soldNotifications.Count > 0)
                 await NotificationHelper.DispatchAllAsync(notifications, soldNotifications, cancellationToken);
 
-            return Result.Success(new VietQrWebhookProcessResultDto(
+            processedCount++;
+            lastSuccess = Result.Success(new VietQrWebhookProcessResultDto(
                 Processed: true,
                 AlreadyPaid: false,
                 PaymentReference: transaction.PaymentReference!,
@@ -449,7 +471,19 @@ public sealed partial class VietQrPaymentService(
                 SaleInvoiceId: invoice.Id,
                 InvoiceNumber: invoice.InvoiceNumber,
                 InvoicePaymentStatus: invoice.PaymentStatus.ToString(),
-                Message: "Đối soát thanh toán VietQR thành công."));
+                Message: processedCount > 1
+                    ? $"Đối soát thanh toán VietQR thành công ({processedCount} giao dịch)."
+                    : "Đối soát thanh toán VietQR thành công."));
+        }
+
+        if (lastSuccess is not null && firstFailure is null)
+        {
+            return lastSuccess;
+        }
+
+        if (firstFailure is not null)
+        {
+            return firstFailure;
         }
 
         if (!anyExtractedReference)

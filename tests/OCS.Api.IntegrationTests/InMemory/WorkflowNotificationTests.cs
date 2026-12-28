@@ -1,14 +1,17 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Configuration;
 using OCS.Api.Consts;
 using OCS.Api.Context;
+using OCS.Api.Context.Interceptors;
 using OCS.Api.Entities;
 using OCS.Api.Interfaces.Services;
+using OCS.Api.Models.Appointments;
 using OCS.Api.Models.Buyouts;
 using OCS.Api.Models.Contracts;
 using OCS.Api.Models.Incidents;
@@ -16,6 +19,7 @@ using OCS.Api.Models.Notifications;
 using OCS.Api.Models.Pos;
 using OCS.Api.Models.Products;
 using OCS.Api.Models.Settlements;
+using OCS.Api.Repositories;
 using OCS.Api.Services;
 
 namespace OCS.Api.IntegrationTests;
@@ -400,5 +404,138 @@ public sealed class WorkflowNotificationTests
         var confirmed = await settlementService.ConfirmReceivedAsync(payoutEntity.Id, actors.CustomerId, default);
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
         Assert.Contains(db.Notifications, n => n.RecipientAccountId == actors.ManagerId && n.Title.Contains("xác nhận nhận tiền"));
+    }
+
+    [Fact]
+    public async Task SystemHardeningFixesReminderAuditContractCompletionExpiryReopenAndStaffFallback()
+    {
+        var auditContext = new SystemAuditContext();
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
+            .AddInterceptors(new AuditSaveChangesInterceptor(auditContext))
+            .Options;
+
+        await using var db = new AppDbContext(options);
+        auditContext.Initialize("TestSeed");
+
+        var customer1 = new Account { AccountType = AccountType.Customer, Status = AccountStatus.Active, Username = "c1", FullName = "Khách 1", PhoneNumber = "0901000001" };
+        var customer2 = new Account { AccountType = AccountType.Customer, Status = AccountStatus.Active, Username = "c2", FullName = "Khách 2", PhoneNumber = "0901000002" };
+        var staff = new Account { AccountType = AccountType.Internal, Status = AccountStatus.Active, Username = "st1", FullName = "NV 1", PhoneNumber = "0901000003" };
+        var brand = new Brand { Name = "Uniqlo", DefaultCommissionRate = 15m, IsActive = true };
+        var category = new Category { Name = "Áo", IsActive = true };
+        var vnNow = VietnamTime.Now().DateTime;
+        var slotStart = TimeOnly.FromDateTime(vnNow.AddMinutes(30));
+        var slotEnd = slotStart.AddHours(1);
+        var slot = new AppointmentTimeSlot { StartTime = slotStart, EndTime = slotEnd, MaxCustomers = 5, IsActive = true };
+
+        db.AddRange(
+            new CustomerProfile { Id = customer1.Id, Account = customer1, Status = CustomerStatus.Active },
+            new CustomerProfile { Id = customer2.Id, Account = customer2, Status = CustomerStatus.Active },
+            brand, category, slot);
+        await db.SaveChangesAsync();
+
+        // 1. AppointmentService must NOT notify other customers when no staff accounts exist
+        var uow = new UnitOfWork(db, new ProductRepository(db), new AuthRepository(db), new AppointmentRepository(db), new NotificationRepository(db), new CustomerProfileRepository(db));
+        var dispatcher = new RecordingNotificationService();
+        var aptService = new AppointmentService(uow, dispatcher, db, NullLogger<AppointmentService>.Instance);
+        var booked = await aptService.CreateAsync(customer1.Id, new CreateAppointmentRequest
+        {
+            AppointmentDate = DateOnly.FromDateTime(vnNow.AddDays(1)),
+            TimeSlotId = slot.Id,
+            EstimatedItemCount = 2
+        });
+        Assert.True(booked.IsSuccess, booked.Error?.Message);
+        Assert.DoesNotContain(db.Notifications, n => n.RecipientAccountId == customer2.Id);
+        Assert.Single(db.Notifications, n => n.RecipientAccountId == customer1.Id);
+
+        // 2. AppointmentReminderJob initializes SystemAuditContext cleanly without crashing AuditSaveChangesInterceptor
+        if (vnNow.TimeOfDay < TimeSpan.FromHours(21))
+        {
+            var upcomingApt = new Appointment
+            {
+                CustomerId = customer1.Id,
+                TimeSlotId = slot.Id,
+                AppointmentDate = DateOnly.FromDateTime(vnNow),
+                EstimatedItemCount = 1,
+                TrackingNumber = "APT-REM-01",
+                Status = AppointmentStatus.Scheduled
+            };
+            db.Appointments.Add(upcomingApt);
+            await db.SaveChangesAsync();
+
+            var jobAudit = new SystemAuditContext();
+            var reminderJob = new AppointmentReminderJob(uow, dispatcher, NullLogger<AppointmentReminderJob>.Instance, jobAudit);
+            await reminderJob.ExecuteAsync(default);
+            Assert.Equal(nameof(AppointmentReminderJob), jobAudit.Source);
+            Assert.NotNull((await db.Appointments.FindAsync(upcomingApt.Id))!.ReminderSentAt);
+        }
+
+        // 3. ContractService marks linked CheckedIn appointment as Completed
+        db.EmployeeProfiles.Add(new EmployeeProfile { Id = staff.Id, Account = staff, Status = EmployeeStatus.Working });
+        var checkedInApt = new Appointment
+        {
+            CustomerId = customer1.Id,
+            TimeSlotId = slot.Id,
+            AppointmentDate = DateOnly.FromDateTime(vnNow),
+            EstimatedItemCount = 1,
+            TrackingNumber = "APT-CON-01",
+            Status = AppointmentStatus.CheckedIn
+        };
+        db.Appointments.Add(checkedInApt);
+        await db.SaveChangesAsync();
+
+        var contractService = new ContractService(db, dispatcher);
+        var nowUtc = DateTimeOffset.UtcNow;
+        var contractRes = await contractService.CreateAsync(new CreateContractRequest
+        {
+            AppointmentId = checkedInApt.Id,
+            SignedAt = nowUtc,
+            EndsAt = nowUtc.AddDays(60),
+            ExpiryHandling = "Return",
+            Signature = new ContractImageRequest { ContentType = "image/png", Data = ValidPngBase64 },
+            Products =
+            [
+                new ContractProductRequest
+                {
+                    Name = "Áo thun",
+                    Size = "M",
+                    ConditionPercentage = 95,
+                    ListedPrice = 200_000m,
+                    AgreedCommissionRate = 15m,
+                    BrandId = brand.Id,
+                    CategoryId = category.Id,
+                    Images = []
+                }
+            ]
+        }, staff.Id, default);
+        Assert.True(contractRes.IsSuccess, contractRes.Error?.Message);
+        Assert.Equal(AppointmentStatus.Completed, (await db.Appointments.FindAsync(checkedInApt.Id))!.Status);
+
+        // 4. ExpiryProcessingService creates a new Pending record instead of attaching to a Completed one
+        var contract = await db.ConsignmentContracts.SingleAsync(c => c.Id == contractRes.Data!.Id);
+        contract.EndsAt = nowUtc.AddDays(-1);
+        var prod1 = await db.Products.SingleAsync();
+        prod1.OfferForSale();
+        var prod2 = new Product { Name = "Áo len", Barcode = "OCS-EXP-02", Size = "L", BrandId = brand.Id, CategoryId = category.Id, IsReservedForWithdrawal = true };
+        prod2.AssignConsignmentTerms(contract.Id, 300_000m, brand, 15m);
+        prod2.OfferForSale();
+        db.Products.Add(prod2);
+        await db.SaveChangesAsync();
+
+        var expiryService = new ExpiryProcessingService(db, new FixedClock(nowUtc), new ConfigurationBuilder().Build(), dispatcher);
+        Assert.Equal(1, await expiryService.ExpireAsync(default));
+        var firstCase = await db.ExpiryProcessings.SingleAsync();
+        var returned = await expiryService.ConfirmReturnAsync(firstCase.Id, staff.Id, new ConfirmReturnRequest([prod1.Barcode]), default);
+        Assert.True(returned.IsSuccess, returned.Error?.Message);
+        Assert.Equal(ExpiryProcessingStatus.Completed, (await db.ExpiryProcessings.FindAsync(firstCase.Id))!.Status);
+
+        // Release second product reservation and expire again -> must create a NEW Pending case
+        prod2.IsReservedForWithdrawal = false;
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await expiryService.ExpireAsync(default));
+        var allCases = await db.ExpiryProcessings.OrderBy(x => x.CreatedAt).ToListAsync();
+        Assert.Equal(2, allCases.Count);
+        Assert.Contains(allCases, c => c.Status == ExpiryProcessingStatus.Pending);
     }
 }

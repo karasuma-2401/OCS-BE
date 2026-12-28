@@ -66,15 +66,19 @@ public sealed partial class ContractService(
         Guid numberId;
         ContractGuestRequest? guest = request.Guest;
         Guid? appointmentId = request.AppointmentId;
+        Appointment? linkedAppointment = null;
         if (appointmentId.HasValue && appointmentId != Guid.Empty && !request.CustomerId.HasValue && guest is null)
         {
-            var appointment = await db.Appointments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == appointmentId, cancellationToken);
+            var appointment = preview
+                ? await db.Appointments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == appointmentId, cancellationToken)
+                : await db.Appointments.SingleOrDefaultAsync(x => x.Id == appointmentId, cancellationToken);
             if (appointment is null)
                 return Result.Failure<PreparedContract>(ApplicationError.NotFound("APPOINTMENT.NOT_FOUND", "Không tìm thấy lịch hẹn."));
-            if (appointment.Status != AppointmentStatus.CheckedIn)
-                return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.INVALID_APPOINTMENT", "Lịch hẹn cần được tiếp nhận trước khi lập hợp đồng."));
             if (await db.ConsignmentContracts.AnyAsync(x => x.AppointmentId == appointmentId, cancellationToken))
                 return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.ALREADY_EXISTS", "Lịch hẹn này đã có hợp đồng."));
+            if (appointment.Status != AppointmentStatus.CheckedIn)
+                return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.INVALID_APPOINTMENT", "Lịch hẹn cần được tiếp nhận trước khi lập hợp đồng."));
+            linkedAppointment = appointment;
             customerId = appointment.CustomerId;
             numberId = appointment.Id;
         }
@@ -379,6 +383,11 @@ public sealed partial class ContractService(
             EmployeeSignatureContent = employeeSignature,
             EmployeeSignatureContentType = request.EmployeeSignature?.ContentType
         });
+        if (linkedAppointment is not null)
+        {
+            linkedAppointment.Status = AppointmentStatus.Completed;
+            linkedAppointment.UpdatedAt = DateTimeOffset.UtcNow;
+        }
         Notification? contractNotice = null;
         if (contract.CustomerId is Guid recipientCustomerId && recipientCustomerId != Guid.Empty)
         {

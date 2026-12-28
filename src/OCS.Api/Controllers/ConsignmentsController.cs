@@ -25,12 +25,23 @@ public sealed class ConsignmentsController(IConsignmentService consignmentServic
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
     public async Task<IActionResult> CreateReception(
         [FromBody] CreateReceptionRequest request,
+        [FromServices] IAuthorizationService authorization,
         CancellationToken cancellationToken)
     {
         var staffId = GetCurrentUserId();
         if (staffId == Guid.Empty)
         {
             return Unauthorized();
+        }
+
+        if (string.Equals(request.IntakeType?.Trim(), "Buyout", StringComparison.OrdinalIgnoreCase))
+        {
+            var canCreateProduct = (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsCreate)).Succeeded;
+            var canApproveProduct = (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsApprove)).Succeeded;
+            if (!canCreateProduct || !canApproveProduct)
+            {
+                return Forbid();
+            }
         }
 
         var result = await consignmentService.CreateReceptionAsync(staffId, request, cancellationToken);

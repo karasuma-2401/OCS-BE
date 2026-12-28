@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OCS.Api.Authorization;
 using OCS.Api.Interfaces.Services;
 using OCS.Api.Context;
 using OCS.Api.Entities;
@@ -13,12 +14,24 @@ namespace OCS.Api.Controllers;
 [Route("api/contracts")]
 [Authorize(Roles = "Admin,Manager,Staff")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ContractPdfController(IContractService contracts, AppDbContext db) : ControllerBase
+public sealed class ContractPdfController(
+    IContractService contracts,
+    AppDbContext db,
+    IAuthorizationService? authorization = null) : ControllerBase
 {
+    private async Task<bool> CanReadContractDocumentsAsync()
+    {
+        if (authorization is null) return true;
+        return (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded
+            || (await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded
+            || (await authorization.AuthorizeAsync(User, PermissionCatalog.SettlementsRead)).Succeeded;
+    }
+
     /// <summary>Dữ liệu để hiển thị hợp đồng trên web.</summary>
     [HttpGet("{id}/web")]
     public async Task<IActionResult> Web(string id, CancellationToken cancellationToken)
     {
+        if (!await CanReadContractDocumentsAsync()) return Forbid();
         if (Guid.TryParse(id, out var guid)) return await Web(guid, cancellationToken);
         var contract = await db.ConsignmentContracts.AsNoTracking().FirstOrDefaultAsync(x => x.ContractNumber == id, cancellationToken);
         if (contract is null) return NotFound();
@@ -28,6 +41,7 @@ public sealed class ContractPdfController(IContractService contracts, AppDbConte
     [HttpGet("{id:guid}/web")]
     public async Task<IActionResult> Web(Guid id, CancellationToken cancellationToken)
     {
+        if (!await CanReadContractDocumentsAsync()) return Forbid();
         var contract = await db.ConsignmentContracts.AsNoTracking()
             .Include(x => x.Customer).ThenInclude(x => x!.Account)
             .Include(x => x.Appointment).ThenInclude(x => x!.Customer).ThenInclude(x => x!.Account)
@@ -197,6 +211,7 @@ public sealed class ContractPdfController(IContractService contracts, AppDbConte
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Pdf(Guid id, CancellationToken cancellationToken)
     {
+        if (!await CanReadContractDocumentsAsync()) return Forbid();
         var content = await contracts.GetPdfAsync(id, cancellationToken);
         return content is null || !content.AsSpan().StartsWith("%PDF"u8) ? NotFound() : File(content, "application/pdf");
     }
@@ -205,6 +220,7 @@ public sealed class ContractPdfController(IContractService contracts, AppDbConte
     [HttpGet("{id:guid}/document")]
     public async Task<IActionResult> Document(Guid id, CancellationToken cancellationToken)
     {
+        if (!await CanReadContractDocumentsAsync()) return Forbid();
         var content = await contracts.GetPdfAsync(id, cancellationToken);
         if (content is null) return NotFound();
         if (content.AsSpan().StartsWith("%PDF"u8)) return File(content, "application/pdf");
@@ -216,6 +232,7 @@ public sealed class ContractPdfController(IContractService contracts, AppDbConte
     [HttpGet("{id:guid}/barcode-products")]
     public async Task<IActionResult> BarcodeProducts(Guid id, CancellationToken cancellationToken)
     {
+        if (!await CanReadContractDocumentsAsync()) return Forbid();
         var products = await contracts.GetBarcodeProductsAsync(id, cancellationToken);
         return products is null ? NotFound() : Ok(products);
     }

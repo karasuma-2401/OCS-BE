@@ -283,7 +283,8 @@ public sealed class ExpiryProcessingService(AppDbContext db, TimeProvider clock,
         }
         var contractIds = products.Select(x => x.ConsignmentContractId!.Value).Distinct().ToArray();
         var existing = await db.ExpiryProcessings.Include(x => x.Items).ThenInclude(x => x.Product)
-            .Where(x => x.Items.Any(i => i.Product.ConsignmentContractId != null &&
+            .Where(x => x.Status == ExpiryProcessingStatus.Pending &&
+                x.Items.Any(i => i.Product.ConsignmentContractId != null &&
                 contractIds.Contains(i.Product.ConsignmentContractId.Value))).ToListAsync(ct);
         var staffRecipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
             db, PermissionCatalog.ExpiryRead, cancellationToken: ct);

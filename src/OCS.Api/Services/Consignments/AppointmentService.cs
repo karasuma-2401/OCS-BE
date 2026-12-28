@@ -98,6 +98,7 @@ public sealed class AppointmentService(
         await slotLock.WaitAsync(cancellationToken);
         Appointment created;
         AppointmentTimeSlot? slot;
+        Notification customerNotification;
         try
         {
             await unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -129,6 +130,7 @@ public sealed class AppointmentService(
             }
 
             var trackingNumber = $"APT-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 9999)}";
+            var nowUtc = DateTimeOffset.UtcNow;
             created = new Appointment
             {
                 Id = Guid.NewGuid(),
@@ -140,20 +142,20 @@ public sealed class AppointmentService(
                 TrackingNumber = trackingNumber,
                 Note = request.Note?.Trim(),
                 Status = AppointmentStatus.Scheduled,
-                CreatedAt = DateTimeOffset.UtcNow
+                CreatedAt = nowUtc
             };
 
+            customerNotification = NotificationHelper.Create(
+                customerId,
+                "Đặt lịch hẹn ký gửi thành công",
+                $"Lịch hẹn ký gửi mã {created.TrackingNumber} đã được xác nhận vào ngày {created.AppointmentDate:dd/MM/yyyy} khung giờ {slot.StartTime:HH\\:mm} - {slot.EndTime:HH\\:mm}. Số lượng dự kiến: {created.EstimatedItemCount} món.",
+                "Appointment",
+                "/appointments",
+                nowUtc);
+
             unitOfWork.AppointmentRepository.Add(created);
+            unitOfWork.NotificationRepository.Add(customerNotification);
             await unitOfWork.SaveChangesAsync(cancellationToken);
-            await notificationService.CreateAsync(new CreateNotificationDto
-            {
-                RecipientAccountId = customerId,
-                Title = "Đặt lịch hẹn ký gửi thành công",
-                Content = $"Lịch hẹn ký gửi mã {created.TrackingNumber} đã được xác nhận vào ngày {created.AppointmentDate:dd/MM/yyyy} khung giờ {slot.StartTime:HH\\:mm} - {slot.EndTime:HH\\:mm}. Số lượng dự kiến: {created.EstimatedItemCount} món.",
-                Type = NotificationType.System,
-                Category = "Appointment",
-                Link = "/appointments"
-            }, cancellationToken);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -165,6 +167,9 @@ public sealed class AppointmentService(
         {
             slotLock.Release();
         }
+
+        // Dispatch FCM push only after the DB transaction and slot lock are released.
+        await NotificationHelper.DispatchAllAsync(notificationService, [customerNotification], cancellationToken);
 
         // Clear ChangeTracker so no untracked graph entities (like slot) are accidentally inserted
         TargetDbContext?.ChangeTracker.Clear();
@@ -459,20 +464,23 @@ public sealed class AppointmentService(
             };
             var staffRoleCodes = new[] { "Staff", "Manager", "Admin", "staff", "manager", "admin" };
 
-            // 1. Nhân sự theo vai trò Staff, Manager, Admin
+            // 1. Nhân sự đang hoạt động theo vai trò Staff, Manager, Admin
             var roleStaffIds = await targetDb.AccountRoles
                 .AsNoTracking()
-                .Where(ar => staffRoleGuids.Contains(ar.RoleId) ||
-                             staffRoleCodes.Contains(ar.Role.Code) ||
-                             staffRoleCodes.Contains(ar.Role.Name))
+                .Where(ar => ar.Account.Status == AccountStatus.Active &&
+                             (ar.Account.EmployeeProfile == null || ar.Account.EmployeeProfile.Status == EmployeeStatus.Working) &&
+                             (staffRoleGuids.Contains(ar.RoleId) ||
+                              staffRoleCodes.Contains(ar.Role.Code) ||
+                              staffRoleCodes.Contains(ar.Role.Name)))
                 .Select(ar => ar.AccountId)
                 .ToListAsync(cancellationToken);
 
-            // 2. Tài khoản nội bộ hoặc có hồ sơ nhân sự
+            // 2. Tài khoản nội bộ đang hoạt động hoặc có hồ sơ nhân sự đang làm việc
             var internalStaffIds = await targetDb.Accounts
                 .AsNoTracking()
                 .Where(a => a.Status == AccountStatus.Active &&
-                            (a.AccountType == AccountType.Internal || a.EmployeeProfile != null))
+                            (a.AccountType == AccountType.Internal || a.EmployeeProfile != null) &&
+                            (a.EmployeeProfile == null || a.EmployeeProfile.Status == EmployeeStatus.Working))
                 .Select(a => a.Id)
                 .ToListAsync(cancellationToken);
 
@@ -482,14 +490,10 @@ public sealed class AppointmentService(
                 .Distinct()
                 .ToList();
 
-            // 3. Fallback: Nếu không tìm thấy bằng vai trò, lấy tất cả tài khoản active khác customerId
             if (recipientIds.Count == 0)
             {
-                recipientIds = await targetDb.Accounts
-                    .AsNoTracking()
-                    .Where(a => a.Status == AccountStatus.Active && a.Id != customerId)
-                    .Select(a => a.Id)
-                    .ToListAsync(cancellationToken);
+                logger.LogWarning("No active store staff accounts found to notify for customer {CustomerId}.", customerId);
+                return;
             }
 
             var content = contentFactory(customerDisplay);

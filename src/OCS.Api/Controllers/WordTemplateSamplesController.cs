@@ -74,6 +74,7 @@ public sealed class WordTemplateSamplesController(AppDbContext db) : ControllerB
 
     /// <summary>Lưu bản nháp sau khi kiểm tra, không kích hoạt thay thế mẫu đang dùng.</summary>
     [HttpPut("{kind}/saved")]
+    [Authorize(Roles = "Admin,Manager")]
     [RequestSizeLimit(2_200_000)]
     public async Task<IActionResult> Save(string kind, IFormFile file, [FromForm] string version, CancellationToken cancellationToken)
     {

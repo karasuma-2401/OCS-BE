@@ -14,7 +14,8 @@ namespace OCS.Api.Controllers;
 [Route("api/[controller]")]
 public sealed class StorageController(
     IStorageService storageService,
-    IOptions<R2Options> r2Options) : ControllerBase
+    IOptions<R2Options> r2Options,
+    IAuthorizationService? authorization = null) : ControllerBase
 {
     private const string ProductsFolder = "products";
     private const string InspectionsFolder = "inspections";
@@ -56,6 +57,21 @@ public sealed class StorageController(
         var targetFolder = string.Equals(folder, InspectionsFolder, StringComparison.OrdinalIgnoreCase)
             ? InspectionsFolder
             : ProductsFolder;
+
+        if (authorization is not null)
+        {
+            var canUpload = targetFolder == InspectionsFolder
+                ? (await authorization.AuthorizeAsync(User, PermissionCatalog.IncidentsCreate)).Succeeded
+                  || (await authorization.AuthorizeAsync(User, PermissionCatalog.SettlementsManage)).Succeeded
+                  || (await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded
+                : (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsCreate)).Succeeded
+                  || (await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded
+                  || (await authorization.AuthorizeAsync(User, PermissionCatalog.StoreInventory)).Succeeded;
+            if (!canUpload)
+            {
+                return Forbid();
+            }
+        }
 
         await using var stream = file.OpenReadStream();
         if (!ImageFormatValidator.TryDetectImageFormat(stream, file.FileName, out var detectedMimeType, out var validationError))
@@ -137,6 +153,19 @@ public sealed class StorageController(
                 return Forbid();
             }
 
+            if (authorization is not null)
+            {
+                var canReadInspection =
+                    (await authorization.AuthorizeAsync(User, PermissionCatalog.IncidentsRead)).Succeeded
+                    || (await authorization.AuthorizeAsync(User, PermissionCatalog.SettlementsRead)).Succeeded
+                    || (await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded
+                    || (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded;
+                if (!canReadInspection)
+                {
+                    return Forbid();
+                }
+            }
+
             try
             {
                 var result = await storageService.GetFileAsync(cleanKey, cancellationToken);
@@ -184,7 +213,7 @@ public sealed class StorageController(
     }
 
     [HttpDelete("{**key}")]
-    [Authorize]
+    [Authorize(Roles = "Admin,Manager,Staff")]
     public IActionResult DeleteFile(
         string key)
     {

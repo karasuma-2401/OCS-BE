@@ -299,20 +299,16 @@ public sealed partial class SettlementService
             PerformedByEmployeeId = actor
         });
         Notification? receiptNotice = null;
-        if (payout.ConsignmentContract.CustomerId is Guid customerId)
+        if (payout.ConsignmentContract.CustomerId is Guid customerId && customerId != Guid.Empty)
         {
-            receiptNotice = new Notification
-            {
-                RecipientAccountId = customerId,
-                SenderAccountId = actor,
-                Type = NotificationType.System,
-                Category = "Payment",
-                Title = "Cửa hàng đã chuyển khoản quyết toán",
-                Content = $"Mở lệnh chi {payout.PayoutNumber} để xem biên lai và xác nhận đã nhận tiền.",
-                Link = $"/my-payouts?id={payout.Id}",
-                SentAt = now,
-                CreatedAt = now
-            };
+            receiptNotice = NotificationHelper.Create(
+                customerId,
+                "Cửa hàng đã chuyển khoản quyết toán",
+                $"Mở lệnh chi {payout.PayoutNumber} để xem biên lai và xác nhận đã nhận tiền.",
+                "Payment",
+                $"/my-payouts?id={payout.Id}",
+                now,
+                actor);
             db.Notifications.Add(receiptNotice);
         }
         if (!await PersistAsync(tx, ct))

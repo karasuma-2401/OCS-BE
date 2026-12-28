@@ -13,7 +13,8 @@ namespace OCS.Api.Controllers;
 [Authorize]
 public sealed class NotificationsController(
     INotificationService notificationService,
-    IFcmService fcmService) : ControllerBase
+    IFcmService fcmService,
+    IHostEnvironment hostEnvironment) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> GetMyNotifications(
@@ -115,33 +116,44 @@ public sealed class NotificationsController(
             return Unauthorized();
         }
 
-        var (title, content, type, resolvedCategory) = (category?.Trim()) switch
+        var isStaffOrAdmin = User.IsInRole("Admin") || User.IsInRole("Manager") || User.IsInRole("Staff");
+        if (hostEnvironment.IsProduction() && !isStaffOrAdmin)
+        {
+            return Forbid();
+        }
+
+        var (title, content, type, resolvedCategory, targetLink) = (category?.Trim()) switch
         {
             "Appointment" => (
                 "Nhắc nhở: Lịch hẹn ký gửi sắp diễn ra",
                 "Bạn có lịch hẹn ký gửi mã #APT-2026 tại cửa hàng OCS hôm nay lúc 14:00 - 15:00.",
                 NotificationType.System,
-                "Appointment"),
+                "Appointment",
+                isStaffOrAdmin ? "/shop/consignment" : "/appointments"),
             "Consignment" => (
                 "Tiếp nhận ký gửi thành công",
                 "Hợp đồng ký gửi #CN-2026 đã tiếp nhận 5 sản phẩm đạt chuẩn niêm yết tại cửa hàng.",
                 NotificationType.System,
-                "Consignment"),
+                "Consignment",
+                isStaffOrAdmin ? "/shop/consignment" : "/my-consignments"),
             "Buyout" => (
                 "Hoàn tất thu mua sản phẩm",
                 "Phiếu thu mua đứt #BO-2026 đã được phê duyệt với tổng giá trị thanh toán 1.250.000đ.",
                 NotificationType.System,
-                "Buyout"),
+                "Buyout",
+                isStaffOrAdmin ? "/shop/buyouts" : "/my-consignments"),
             "Payment" => (
                 "Giải ngân tiền ký gửi thành công",
                 "Khoản thanh toán 850.000đ cho hợp đồng #CN-2026 đã được chuyển khoản qua VietQR.",
                 NotificationType.System,
-                "Payment"),
+                "Payment",
+                isStaffOrAdmin ? "/shop/settlement" : "/my-consignments"),
             _ => (
                 "Kiểm tra thông báo OCS",
                 "Thông báo thử nghiệm từ hệ thống Notification Design System của OCS.",
                 NotificationType.System,
-                "System")
+                "System",
+                isStaffOrAdmin ? "/shop/notifications" : "/notifications")
         };
 
         var result = await notificationService.CreateAsync(new CreateNotificationDto
@@ -151,7 +163,8 @@ public sealed class NotificationsController(
             Title = title,
             Content = content,
             Type = type,
-            Category = resolvedCategory
+            Category = resolvedCategory,
+            Link = targetLink
         }, cancellationToken);
 
         return result.ToActionResult(this);
