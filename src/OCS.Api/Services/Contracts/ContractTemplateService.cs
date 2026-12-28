@@ -163,16 +163,16 @@ public sealed class ContractTemplateService(AppDbContext db) : IContractTemplate
             ExpiryHandling = Enum.Parse<ExpiryHandling>(defaults.ConsignmentExpiryHandling)
         };
         // Giữ khớp với SAMPLE_PRODUCTS trong contractDocument.ts ở frontend.
-        (Product Product, string Brand, string Category) Sample(string name, string barcode, string size, string material, int condition, decimal price, string brandName, string category)
+        (Product Product, string Brand, string Category) Sample(string name, string size, string material, int condition, decimal price, string brandName, string category)
         {
-            var product = new Product { Name = name, Barcode = barcode, Size = size, Material = material, ConditionPercentage = condition };
+            var product = new Product { Name = name, Size = size, Material = material, ConditionPercentage = condition };
             product.AssignConsignmentTerms(contract.Id, price, new Brand { Name = brandName, DefaultCommissionRate = 20 }, 20);
             return (product, brandName, category);
         }
         var products = new List<(Product Product, string Brand, string Category)>
         {
-            Sample("Áo khoác denim", "OCS-MAU-001", "M", "Denim", 90, 250000, "Levi's", "Áo khoác"),
-            Sample("Đầm linen dáng suông", "OCS-MAU-002", "S", "Linen", 95, 320000, "Zara", "Đầm")
+            Sample("Áo khoác denim", "M", "Denim", 90, 250000, "Levi's", "Áo khoác"),
+            Sample("Đầm linen dáng suông", "S", "Linen", 95, 320000, "Zara", "Đầm")
         };
         var content = ContractContent.Fill(ContractTemplateLibrary.ForSigning(template, fields), new Dictionary<string, string?> { [ContractFieldCatalog.Note] = sample[ContractFieldCatalog.Note] });
         template.ContentJson = ContractContent.ToJson(content);

@@ -25,7 +25,7 @@ public static class ContractContent
     private static readonly HashSet<string> RootBlocks = [.. TermBlocks, Terms, Products, Signature];
     private static readonly int[] HeaderWidths = [40, 60];
     private static readonly int[] DateWidths = [45, 55];
-    private static readonly string[] ProductColumns = ["index", "name", "barcode", "category", "size", "material", "condition", "price", "commission", "payout"];
+    private static readonly string[] ProductColumns = ["index", "name", "category", "size", "material", "condition", "price", "commission", "payout"];
     private static readonly string[] DefaultColumns = ["index", "name", "size", "condition", "price", "commission", "payout"];
 
     public static ContractNode? Parse(string? json)

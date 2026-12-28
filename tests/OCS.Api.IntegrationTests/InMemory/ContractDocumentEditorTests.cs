@@ -240,6 +240,14 @@ public sealed class ContractDocumentEditorTests
     }
 
     [Fact]
+    public void ProductCodeIsNeverPrintedBecauseItIsAssignedAfterSigning()
+    {
+        // Mẫu lưu trước đây có thể đã chọn cột mã hàng.
+        var table = new ContractNode { Type = "productTable" }.With("columns", new[] { "name", "barcode", "price" });
+        Assert.Equal(["name", "price"], ContractContent.ColumnsOf(table));
+    }
+
+    [Fact]
     public void TermsKeepVietnameseTextAndEscapeMarkup()
     {
         var terms = ContractContent.TermsText(Document(Paragraph("Bên A & Bên B thỏa thuận <b>riêng</b>.")), _ => null);
