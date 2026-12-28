@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
+using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
 using OCS.Api.Models.Products;
@@ -15,6 +18,40 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
     private static readonly Guid StaffId = Id(10, 3);
     private static readonly Guid ManagerId = Id(10, 2);
 
+    private readonly Dictionary<string, int> _barcodeSequences = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _contractSequences = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _buyoutSequences = new(StringComparer.Ordinal);
+
+    private string NextBarcode(string prefix, DateTimeOffset createdAt)
+    {
+        var shortDate = VietnamTime.ToVietnamTime(createdAt).ToString("yyMMdd", CultureInfo.InvariantCulture);
+        var key = $"{prefix}-{shortDate}-";
+        var next = _barcodeSequences.GetValueOrDefault(key) + 1;
+        _barcodeSequences[key] = next;
+        return $"{key}{next:D4}";
+    }
+
+    private string NextContractNumber(DateTimeOffset signedAt)
+    {
+        var dateStamp = VietnamTime.ToVietnamTime(signedAt).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var key = $"HD-{dateStamp}-";
+        var next = _contractSequences.GetValueOrDefault(key) + 1;
+        _contractSequences[key] = next;
+        return $"{key}{next:000}";
+    }
+
+    private string NextBuyoutNumber(DateTimeOffset createdAt)
+    {
+        var dateStamp = VietnamTime.ToVietnamTime(createdAt).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var key = $"BO-{dateStamp}-";
+        var next = _buyoutSequences.GetValueOrDefault(key) + 1;
+        _buyoutSequences[key] = next;
+        return $"{key}{next:D4}";
+    }
+
+    private static string AppointmentTracking(DateOnly date, int sequence) =>
+        $"APT-{date:yyMMdd}-{1000 + sequence:D4}";
+
     public async Task CreateShopAsync(
         Dictionary<string, string> passwords,
         Dictionary<int, ProductPhotoSet> photos,
@@ -26,19 +63,20 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new DateTimeOffset(today.AddDays(dayOffset).ToDateTime(new TimeOnly(hour, minute)), TimeSpan.FromHours(7)).ToUniversalTime();
 
         var intake = VnAt(-14, 10);
+        await EnsureAdminPermissionsAsync(cancellationToken);
         AddAccounts(passwords, intake.AddDays(-85), today.AddDays(-99));
         var slotMap = AddSlots(intake.AddDays(-85));
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        // Separate physical pieces for history & workflow states. Only the 32 V2 codes are visible for sale on storefront.
+        // Separate physical pieces for history & workflow states. Only the 32 storefront items are visible for sale.
         var stock = Catalog.Select(item => new Stock(item.Number, item, item.Cost == null ? item.Contract : null)).ToList();
         void AddPiece(int number, int model, int? contract) =>
             stock.Add(new Stock(number, Catalog.Single(x => x.Number == model), contract));
 
-        // Contract 1 (Phạm Bảo Ngọc) sold pieces -> Payout CT-SG-001 (Pending)
+        // Contract 1 (Phạm Bảo Ngọc) sold pieces -> Payout #1 (Pending)
         AddPiece(101, 28, 1);
         AddPiece(102, 29, 1);
-        // Contract 2 (Nguyễn Thu Trang) sold pieces -> Payout CT-SG-002 (Completed)
+        // Contract 2 (Nguyễn Thu Trang) sold pieces -> Payout #2 (Completed)
         AddPiece(103, 10, 2);
         AddPiece(104, 12, 2);
         // Buyout & StoreOwned sold pieces for POS & Profit reports
@@ -52,18 +90,18 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         AddPiece(108, 13, 3);
         // Contract 4 (Nguyễn Thu Trang, expired & completed) -> ExpiryProcessing Donate/Completed + Receipt
         AddPiece(109, 32, 4);
-        // Contract 5 (Phạm Bảo Ngọc) sold pieces -> Payout CT-SG-003 (Transferred, waiting for customer confirmation!)
+        // Contract 5 (Phạm Bảo Ngọc) sold pieces -> Payout #3 (Transferred, waiting for customer confirmation!)
         AddPiece(111, 5, 5);
         AddPiece(112, 6, 5);
-        // Contract 6 (Trần Mai Chi) sold + compensated + completed early withdrawal -> Payout CT-SG-004 (Approved)
+        // Contract 6 (Trần Mai Chi) sold + compensated + completed early withdrawal -> Payout #4 (Approved)
         AddPiece(113, 7, 6);
         AddPiece(114, 8, 6);
-        AddPiece(115, 4, 6); // Incident Compensated (linked in CT-SG-004)
+        AddPiece(115, 4, 6); // Incident Compensated (linked in Payout #4)
         AddPiece(116, 11, 6); // EarlyWithdrawn (Completed early withdrawal)
         // Contract 7 (Võ Hoàng Yến, expired) -> 1 Returned (Completed) + 1 Sold (ready for live settlement creation!)
         AddPiece(117, 1, 7);
         AddPiece(122, 2, 7);
-        // Contract 8 (Phạm Bảo Ngọc, completed) -> Payout CT-SG-005 (Completed, visible in customer payout history!)
+        // Contract 8 (Phạm Bảo Ngọc, completed) -> Payout #5 (Completed, visible in customer payout history!)
         AddPiece(123, 30, 8);
         AddPiece(124, 31, 8);
         // Contract 9 (Đặng Minh Anh) -> 1 NeedsRecheck incident + 1 PendingProcessing
@@ -106,12 +144,14 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             var owner = customers[spec.CustomerId];
             var count = stock.Count(x => x.Contract == spec.Number);
             var signed = VnAt(spec.SignedDayOffset, spec.Hour);
+            var appointmentDate = DateOnly.FromDateTime(signed.AddHours(7).DateTime);
             dbContext.Appointments.Add(new Appointment
             {
                 Id = Id(20, spec.Number),
+                TrackingNumber = AppointmentTracking(appointmentDate, spec.Number),
                 CustomerId = owner.Id,
                 TimeSlotId = slotMap[new TimeOnly(spec.Hour, 0)],
-                AppointmentDate = DateOnly.FromDateTime(signed.AddHours(7).DateTime),
+                AppointmentDate = appointmentDate,
                 EstimatedItemCount = count,
                 Status = AppointmentStatus.Completed,
                 CreatedAt = signed.AddDays(-3),
@@ -120,7 +160,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             var contract = new ConsignmentContract
             {
                 Id = Id(50, spec.Number),
-                ContractNumber = $"KG-SG-{spec.Number:D3}",
+                ContractNumber = NextContractNumber(signed),
                 AppointmentId = Id(20, spec.Number),
                 CustomerId = owner.Id,
                 CustomerNameSnapshot = owner.Account.FullName,
@@ -153,6 +193,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new Appointment
             {
                 Id = Id(20, 10),
+                TrackingNumber = AppointmentTracking(today, 10),
                 CustomerId = Id(10, 14),
                 TimeSlotId = slotMap[new TimeOnly(14, 0)],
                 AppointmentDate = today,
@@ -164,6 +205,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new Appointment
             {
                 Id = Id(20, 11),
+                TrackingNumber = AppointmentTracking(today, 11),
                 CustomerId = Id(10, 4),
                 TimeSlotId = slotMap[new TimeOnly(15, 0)],
                 AppointmentDate = today,
@@ -175,6 +217,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new Appointment
             {
                 Id = Id(20, 12),
+                TrackingNumber = AppointmentTracking(today.AddDays(1), 12),
                 CustomerId = Id(10, 12),
                 TimeSlotId = slotMap[new TimeOnly(10, 0)],
                 AppointmentDate = today.AddDays(1),
@@ -186,6 +229,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new Appointment
             {
                 Id = Id(20, 13),
+                TrackingNumber = AppointmentTracking(today.AddDays(-1), 13),
                 CustomerId = Id(10, 15),
                 TimeSlotId = slotMap[new TimeOnly(10, 0)],
                 AppointmentDate = today.AddDays(-1),
@@ -197,6 +241,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             new Appointment
             {
                 Id = Id(20, 14),
+                TrackingNumber = AppointmentTracking(today.AddDays(-2), 14),
                 CustomerId = Id(10, 16),
                 TimeSlotId = slotMap[new TimeOnly(11, 0)],
                 AppointmentDate = today.AddDays(-2),
@@ -262,10 +307,16 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
                     ? buyoutPayTimes[number].AddHours(1)
                     : intake.AddHours(3).AddMinutes(number);
 
+            var barcodePrefix = contract.HasValue
+                ? ProductBarcodeGenerator.ConsignmentPrefix
+                : item.StoreOwned
+                    ? ProductBarcodeGenerator.StoreOwnedPrefix
+                    : ProductBarcodeGenerator.BuyoutPrefix;
+
             var product = new Product
             {
                 Id = Id(70, number),
-                Barcode = number == item.Number ? item.Barcode : $"LS-{number:D4}",
+                Barcode = NextBarcode(barcodePrefix, created),
                 Name = item.Name,
                 Size = item.Size,
                 Material = item.Material,
@@ -345,10 +396,10 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
 
         // Open buyouts for Manager review & Staff payout demos
         var pendingProposal = Catalog.Single(x => x.Number == 17);
-        AddBuyout(111, pendingProposal, brands[pendingProposal.Brand], categories[pendingProposal.Category], Id(10, 11), now.AddHours(-2), BuyoutStatus.Pending, paid: false);
+        var pendingBuyout = AddBuyout(111, pendingProposal, brands[pendingProposal.Brand], categories[pendingProposal.Category], Id(10, 11), now.AddHours(-2), BuyoutStatus.Pending, paid: false);
 
         var approvedProposal = Catalog.Single(x => x.Number == 16);
-        AddBuyout(112, approvedProposal, brands[approvedProposal.Brand], categories[approvedProposal.Category], Id(10, 14), now.AddHours(-4), BuyoutStatus.Approved, paid: false);
+        var approvedBuyout = AddBuyout(112, approvedProposal, brands[approvedProposal.Brand], categories[approvedProposal.Category], Id(10, 14), now.AddHours(-4), BuyoutStatus.Approved, paid: false);
 
         foreach (var contract in contracts.Values)
             AddDocument(contract, template);
@@ -366,19 +417,60 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         AddInvoice(10, VnAt(-1, 18, 5), PaymentMethod.Cash, null, products[128]);
         AddInvoice(11, now.AddMinutes(-20), PaymentMethod.VietQr, Id(10, 4), products[106]);
 
-        // Create incidents first so the compensated incident on KG-SG-006 can be linked in Approved payout CT-SG-004.
+        // Create incidents first so the compensated incident on contract #6 can be linked in Approved payout #4.
         var compensatedIncident = AddIncidents(products, now, VnAt(-3, 16));
 
-        // 5 payouts spanning EVERY status: Pending, Approved, Transferred (for ngoc@example.com!), and 2 Completed (within 7 days).
-        AddPayout(1, contracts[1], VnAt(-1, 10), PayoutStatus.Pending, now, null, products[101], products[102]);
+        // 5 payouts spanning EVERY status: Pending, Approved, Transferred (for ngoc@gmail.com!), and 2 Completed (within 7 days).
+        var payout1 = AddPayout(1, contracts[1], VnAt(-1, 10), PayoutStatus.Pending, now, null, products[101], products[102]);
         AddPayout(2, contracts[2], VnAt(-3, 10), PayoutStatus.Completed, now, null, products[103], products[104]);
-        AddPayout(3, contracts[5], VnAt(-1, 14), PayoutStatus.Transferred, now, null, products[111], products[112]);
+        var payout3 = AddPayout(3, contracts[5], VnAt(-1, 14), PayoutStatus.Transferred, now, null, products[111], products[112]);
         AddPayout(4, contracts[6], VnAt(-1, 16), PayoutStatus.Approved, now, compensatedIncident, products[113], products[114]);
         AddPayout(5, contracts[8], VnAt(-2, 17), PayoutStatus.Completed, now, null, products[123], products[124]);
 
         AddWithdrawalsAndExpiries(products, contracts, now, VnAt(-2, 15));
-        AddNotifications(now);
+        AddNotifications(now, products, contracts, pendingBuyout, approvedBuyout, payout1, payout3);
         await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task EnsureAdminPermissionsAsync(CancellationToken cancellationToken)
+    {
+        if (!await dbContext.Roles.AnyAsync(r => r.Id == Role.AdminRoleId, cancellationToken))
+            return;
+
+        string[] extraAdminCodes =
+        [
+            PermissionCatalog.AccountsCreate,
+            PermissionCatalog.AccountsUpdate,
+            PermissionCatalog.AccountsStatus,
+            PermissionCatalog.AccountsHistory,
+            PermissionCatalog.AccountsResetPassword,
+            PermissionCatalog.ExpiryRead,
+            PermissionCatalog.ExpiryMarkUnclaimed
+        ];
+
+        var permissionIds = await dbContext.Permissions
+            .Where(p => extraAdminCodes.Contains(p.Code))
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+
+        if (permissionIds.Count == 0) return;
+
+        var existingIds = (await dbContext.RolePermissions
+            .Where(rp => rp.RoleId == Role.AdminRoleId && permissionIds.Contains(rp.PermissionId))
+            .Select(rp => rp.PermissionId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        foreach (var permissionId in permissionIds)
+        {
+            if (!existingIds.Contains(permissionId))
+            {
+                dbContext.RolePermissions.Add(new RolePermission
+                {
+                    RoleId = Role.AdminRoleId,
+                    PermissionId = permissionId
+                });
+            }
+        }
     }
 
     private void AddAccounts(Dictionary<string, string> passwords, DateTimeOffset created, DateOnly hired)
@@ -584,12 +676,13 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             Category = category,
             InspectionNotes = "Đã kiểm tra đường may, bề mặt vải, khóa kéo và phụ kiện."
         };
+        var buyoutCreatedAt = at.AddMinutes(10);
         var buyout = new Buyout
         {
             Id = Id(60, number),
-            BuyoutNumber = $"MD-SG-{number:D3}",
+            BuyoutNumber = NextBuyoutNumber(buyoutCreatedAt),
             CustomerId = inspection.CustomerId,
-            CreatedAt = at.AddMinutes(10),
+            CreatedAt = buyoutCreatedAt,
             CreatedByEmployeeId = StaffId,
             TotalPurchasePrice = item.Cost!.Value,
             ApprovalDecisionReason = "Disabled",
@@ -628,10 +721,11 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
 
     private void AddInvoice(int number, DateTimeOffset date, PaymentMethod method, Guid? buyer, params Product[] items)
     {
+        var vnTime = VietnamTime.ToVietnamTime(date);
         var invoice = new SaleInvoice
         {
             Id = Id(80, number),
-            InvoiceNumber = $"POS-SG-{number:D3}",
+            InvoiceNumber = $"INV{vnTime:yyyyMMddHHmmss}{100 + number:D3}",
             SoldByEmployeeId = StaffId,
             TotalAmount = items.Sum(x => x.ListedPrice),
             CreatedAt = date,
@@ -653,7 +747,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             Amount = invoice.TotalAmount,
             Type = FinancialTransactionType.Income,
             PaymentMethod = method,
-            PaymentReference = $"SGDEMO{number:D4}",
+            PaymentReference = $"OCS{vnTime:yyMMdd}{number:D4}",
             Status = FinancialTransactionStatus.Success,
             OccurredAt = date,
             CreatedAt = date,
@@ -663,7 +757,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
 
     private IncidentReport AddIncidents(Dictionary<int, Product> products, DateTimeOffset now, DateTimeOffset compApprovedAt)
     {
-        // 1. Pending incident on LS-0107 (KG-SG-002)
+        // 1. Pending incident on product 107 (contract 2)
         var tote = products[107];
         tote.Status = ProductStatus.IncidentPending;
         dbContext.IncidentReports.Add(new IncidentReport
@@ -678,7 +772,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         });
         History(tote, ProductStatus.OnSale, now.AddDays(-1), "Tạm ngưng bán để kiểm tra quai túi");
 
-        // 2. NeedsRecheck incident on LS-0118 (KG-SG-009)
+        // 2. NeedsRecheck incident on product 118 (contract 9)
         var trousers = products[118];
         trousers.Status = ProductStatus.IncidentPending;
         dbContext.IncidentReports.Add(new IncidentReport
@@ -694,7 +788,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         });
         History(trousers, ProductStatus.OnSale, now.AddDays(-2), "Tạm ngưng bán chờ bổ sung ảnh kiểm tra sự cố");
 
-        // 3. Compensated incident on LS-0115 (KG-SG-006), linked inside Approved payout CT-SG-004
+        // 3. Compensated incident on product 115 (contract 6), linked inside Approved payout #4
         var shirt = products[115];
         shirt.Status = ProductStatus.Compensated;
         shirt.StorageLocationId = null;
@@ -718,7 +812,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         return compensated;
     }
 
-    private void AddPayout(
+    private Payout AddPayout(
         int n,
         ConsignmentContract contract,
         DateTimeOffset at,
@@ -727,10 +821,11 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         IncidentReport? compensatedIncident,
         params Product[] items)
     {
+        var payoutId = Id(82, n);
         var payout = new Payout
         {
-            Id = Id(82, n),
-            PayoutNumber = $"CT-SG-{n:D3}",
+            Id = payoutId,
+            PayoutNumber = $"PO-{at:yyyyMMddHHmmss}-{payoutId:N}"[..28],
             ConsignmentContractId = contract.Id,
             CreatedByEmployeeId = StaffId,
             Status = status,
@@ -780,7 +875,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         if (status is PayoutStatus.Transferred or PayoutStatus.Completed)
         {
             payout.TransferredAt = at.AddHours(2);
-            payout.BankTransactionReference = $"DEMO-CT-{n:D3}";
+            payout.BankTransactionReference = $"FT{at:yyyyMMdd}{n:D4}";
             payout.AutoConfirmAt = status == PayoutStatus.Transferred
                 ? now.AddHours(48)
                 : at.AddHours(50);
@@ -805,6 +900,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         {
             payout.CustomerConfirmedAt = payout.CompletedAt = at.AddHours(5);
         }
+        return payout;
     }
 
     private void AddWithdrawalsAndExpiries(
@@ -813,7 +909,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         DateTimeOffset now,
         DateTimeOffset completedWithdrawalAt)
     {
-        // 1. Pending EarlyWithdrawal on V2-0003 (Phạm Bảo Ngọc, IsReservedForWithdrawal remains false until approved)
+        // 1. Pending EarlyWithdrawal on product 3 (Phạm Bảo Ngọc, IsReservedForWithdrawal remains false until approved)
         var jacket = products[3];
         var pendingFee = jacket.ListedPrice * contracts[1].EarlyWithdrawalFeeRate!.Value / 100m;
         dbContext.EarlyWithdrawals.Add(new EarlyWithdrawal
@@ -838,7 +934,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             }
         });
 
-        // 2. Approved EarlyWithdrawal on LS-0119 (Nguyễn Thu Trang, reserved for withdrawal, ready to collect fee & handover)
+        // 2. Approved EarlyWithdrawal on product 119 (Nguyễn Thu Trang, reserved for withdrawal, ready to collect fee & handover)
         var belt = products[119];
         belt.IsReservedForWithdrawal = true;
         var approvedFee = belt.ListedPrice * contracts[2].EarlyWithdrawalFeeRate!.Value / 100m;
@@ -866,7 +962,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             }
         });
 
-        // 3. Completed EarlyWithdrawal on LS-0116 (Trần Mai Chi, paid Cash + handed over)
+        // 3. Completed EarlyWithdrawal on product 116 (Trần Mai Chi, paid Cash + handed over)
         var kaki = products[116];
         kaki.Status = ProductStatus.EarlyWithdrawn;
         kaki.StorageLocationId = null;
@@ -909,14 +1005,14 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             Type = FinancialTransactionType.Income,
             Amount = completedFee,
             PaymentMethod = PaymentMethod.Cash,
-            PaymentReference = "RS-SG-003",
+            PaymentReference = $"EW{VietnamTime.ToVietnamTime(completedWithdrawalAt):yyMMdd}0003",
             Status = FinancialTransactionStatus.Success,
             OccurredAt = completedWithdrawal.PaidAt.Value,
             CreatedAt = completedWithdrawal.PaidAt.Value,
             PerformedByEmployeeId = StaffId
         });
 
-        // ExpiryProcessing 1: Contract 3 (LS-0108, Return / Pending)
+        // ExpiryProcessing 1: Contract 3 (product 108, Return / Pending)
         var contract3 = contracts[3];
         var scarf = products[108];
         scarf.Status = ProductStatus.Expired;
@@ -931,7 +1027,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             Items = { new ExpiryProcessingItem { ProductId = scarf.Id } }
         });
 
-        // ExpiryProcessing 2: Contract 4 (LS-0109, Donate / Completed + DonationReceipt)
+        // ExpiryProcessing 2: Contract 4 (product 109, Donate / Completed + DonationReceipt)
         var contract4 = contracts[4];
         var shawl = products[109];
         var donateAt = contract4.EndsAt.AddDays(1);
@@ -939,13 +1035,15 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         shawl.StorageLocationId = null;
         History(shawl, ProductStatus.OnSale, contract4.EndsAt, "Hết thời hạn ký gửi");
         History(shawl, ProductStatus.Expired, donateAt, "Bàn giao quyên góp theo thỏa thuận");
+        var receiptId = Id(91, 1);
+        var receiptNumber = $"QG-{receiptId:N}";
         var donateDetail = new ExpiryProcessingItem
         {
             ProductId = shawl.Id,
             HandledByEmployeeId = StaffId,
             HandledAt = donateAt,
             RecipientOrganization = "Tủ áo cộng đồng (mẫu)",
-            Evidence = "Biên bản bàn giao mẫu QG-SG-001"
+            Evidence = $"Biên bản bàn giao {receiptNumber}"
         };
         var donateProcessing = new ExpiryProcessing
         {
@@ -962,8 +1060,9 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         dbContext.ExpiryProcessings.Add(donateProcessing);
         dbContext.DonationReceipts.Add(new DonationReceipt
         {
+            Id = receiptId,
             ExpiryProcessingId = donateProcessing.Id,
-            ReceiptNumber = "QG-SG-001",
+            ReceiptNumber = receiptNumber,
             ContractNumber = contract4.ContractNumber,
             CustomerName = contract4.CustomerNameSnapshot,
             RecipientOrganization = donateProcessing.RecipientOrganization,
@@ -976,7 +1075,7 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             })
         });
 
-        // ExpiryProcessing 3: Contract 7 (LS-0117, Return / Completed)
+        // ExpiryProcessing 3: Contract 7 (product 117, Return / Completed)
         var contract7 = contracts[7];
         var returnedBlazer = products[117];
         var returnAt = contract7.EndsAt.AddDays(2);
@@ -1007,7 +1106,14 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
         });
     }
 
-    private void AddNotifications(DateTimeOffset now)
+    private void AddNotifications(
+        DateTimeOffset now,
+        Dictionary<int, Product> products,
+        Dictionary<int, ConsignmentContract> contracts,
+        Buyout pendingBuyout,
+        Buyout approvedBuyout,
+        Payout pendingPayout,
+        Payout transferredPayout)
     {
         void Notify(int recipient, string category, string link, string title, string content, int minutesAgo, bool isRead = false) =>
             dbContext.Notifications.Add(new Notification
@@ -1024,23 +1130,23 @@ internal sealed class FullShopSeeder(AppDbContext dbContext)
             });
 
         // Manager notifications
-        Notify(2, "Buyout", "/shop/buyouts", "Cần duyệt phiếu mua đứt", "Kiểm tra đề xuất MD-SG-111 (Măng tô tối màu dáng dài) trước khi thanh toán.", 15);
-        Notify(2, "Consignment", "/shop/incidents", "Sự cố tại kho cần duyệt", "Túi tote LS-0107 thuộc hợp đồng KG-SG-002 đang chờ thẩm định bồi thường.", 45);
-        Notify(2, "Payment", "/shop/settlement", "Lệnh quyết toán chờ duyệt", "Lệnh chi CT-SG-001 (285.000 đ) của khách Phạm Bảo Ngọc đang chờ duyệt.", 90);
-        Notify(2, "Consignment", "/shop/withdrawals", "Yêu cầu rút hàng sớm mới", "Khách Phạm Bảo Ngọc yêu cầu rút sớm áo bomber denim V2-0003.", 180, isRead: true);
+        Notify(2, "Buyout", "/shop/buyouts", "Cần duyệt phiếu mua đứt", $"Kiểm tra đề xuất {pendingBuyout.BuyoutNumber} (Măng tô tối màu dáng dài) trước khi thanh toán.", 15);
+        Notify(2, "Consignment", "/shop/incidents", "Sự cố tại kho cần duyệt", $"Túi tote {products[107].Barcode} thuộc hợp đồng {contracts[2].ContractNumber} đang chờ thẩm định bồi thường.", 45);
+        Notify(2, "Payment", "/shop/settlement", "Lệnh quyết toán chờ duyệt", $"Lệnh chi {pendingPayout.PayoutNumber} (285.000 đ) của khách Phạm Bảo Ngọc đang chờ duyệt.", 90);
+        Notify(2, "Consignment", "/shop/withdrawals", "Yêu cầu rút hàng sớm mới", $"Khách Phạm Bảo Ngọc yêu cầu rút sớm áo bomber denim {products[3].Barcode}.", 180, isRead: true);
 
         // Staff notifications
         Notify(3, "Appointment", "/shop/consignment", "Khách đã check-in tại quầy", "Khách Bùi Gia Hân đã check-in khung giờ 14:00, sẵn sàng lập hợp đồng.", 20);
-        Notify(3, "Buyout", "/shop/buyouts", "Phiếu mua đứt đã duyệt chờ chi", "Phiếu MD-SG-112 đã được quản lý duyệt, sẵn sàng chi tiền và nhập kho.", 60);
-        Notify(3, "Consignment", "/shop/expiry", "Hàng hết hạn chờ trả khách", "Liên hệ khách của hợp đồng KG-SG-003 để hẹn trả khăn vuông LS-0108.", 120);
-        Notify(3, "Consignment", "/shop/incidents", "Cần bổ sung biên bản sự cố", "Quản lý yêu cầu bổ sung ảnh vết xước cho quần tây LS-0118.", 300, isRead: true);
+        Notify(3, "Buyout", "/shop/buyouts", "Phiếu mua đứt đã duyệt chờ chi", $"Phiếu {approvedBuyout.BuyoutNumber} đã được quản lý duyệt, sẵn sàng chi tiền và nhập kho.", 60);
+        Notify(3, "Consignment", "/shop/expiry", "Hàng hết hạn chờ trả khách", $"Liên hệ khách của hợp đồng {contracts[3].ContractNumber} để hẹn trả khăn vuông {products[108].Barcode}.", 120);
+        Notify(3, "Consignment", "/shop/incidents", "Cần bổ sung biên bản sự cố", $"Quản lý yêu cầu bổ sung ảnh vết xước cho quần tây {products[118].Barcode}.", 300, isRead: true);
 
-        // Customer (ngoc@example.com) notifications
-        Notify(4, "Payment", "/my-consignments", "Cửa hàng đã chuyển khoản quyết toán", "Lệnh chi CT-SG-003 (386.250 đ) đã chuyển khoản. Vui lòng kiểm tra và xác nhận đã nhận tiền.", 30);
+        // Customer (ngoc@gmail.com) notifications
+        Notify(4, "Payment", "/my-consignments", "Cửa hàng đã chuyển khoản quyết toán", $"Lệnh chi {transferredPayout.PayoutNumber} (386.250 đ) đã chuyển khoản. Vui lòng kiểm tra và xác nhận đã nhận tiền.", 30);
         Notify(4, "Appointment", "/appointments", "Nhắc lịch hẹn ký gửi hôm nay", "Bạn có lịch hẹn ký gửi vào khung giờ 15:00–16:00 hôm nay tại cửa hàng OCS.", 75);
-        Notify(4, "Consignment", "/my-withdrawals", "Đã tiếp nhận yêu cầu rút hàng sớm", "Cửa hàng đang xem xét yêu cầu rút áo bomber denim V2-0003 (phí dự kiến 26.000 đ).", 180, isRead: true);
+        Notify(4, "Consignment", "/my-withdrawals", "Đã tiếp nhận yêu cầu rút hàng sớm", $"Cửa hàng đang xem xét yêu cầu rút áo bomber denim {products[3].Barcode} (phí dự kiến 26.000 đ).", 180, isRead: true);
 
         // Admin notification
-        Notify(1, "System", "/shop/reports", "Cửa hàng mẫu OCS đã sẵn sàng", "Đã khởi tạo 32 sản phẩm V2 (96 ảnh bìa & cận cảnh) cùng dữ liệu vận hành 7 ngày gần nhất.", 5);
+        Notify(1, "System", "/shop/reports", "Cửa hàng mẫu OCS đã sẵn sàng", "Đã khởi tạo 32 sản phẩm đang bán (96 ảnh bìa & cận cảnh) cùng dữ liệu vận hành 7 ngày gần nhất.", 5);
     }
 }

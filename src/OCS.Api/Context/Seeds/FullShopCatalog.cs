@@ -42,7 +42,6 @@ internal static class FullShopCatalog
     internal sealed record Item(int Number, string Name, int Category, string Brand, string Size,
         decimal Price, int Condition, string Note, string Color, string Material, decimal? Cost = null)
     {
-        public string Barcode => $"V2-{Number:D4}";
         public bool StoreOwned => Number is >= 22 and <= 25;
         public int Contract => Number <= 8 || Number is 28 or 29 or 32 ? 1 : 2;
     }

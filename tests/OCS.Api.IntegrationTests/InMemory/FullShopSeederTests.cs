@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using OCS.Api.Consts;
 using OCS.Api.Context;
@@ -45,8 +46,24 @@ public sealed class FullShopSeederTests
     public async Task CreateShopPopulatesConsistentFullDemoDataAndSevenDayReports()
     {
         await using var db = NewAuditedDb();
+        await db.Database.EnsureCreatedAsync();
         var seeder = new FullShopSeeder(db);
         await seeder.CreateShopAsync(TestPasswords(), TestPhotos(), CancellationToken.None);
+
+        // Admin receives full account management + expiry view permissions
+        var adminPermissionCodes = await db.RolePermissions
+            .Where(rp => rp.RoleId == OCS.Api.Entities.Role.AdminRoleId)
+            .Select(rp => rp.Permission.Code)
+            .ToListAsync();
+        foreach (var code in new[]
+        {
+            "accounts.create", "accounts.update", "accounts.status",
+            "accounts.history", "accounts.reset-password",
+            "expiry.read", "expiry.mark-unclaimed"
+        })
+        {
+            Assert.Contains(code, adminPermissionCodes);
+        }
 
         // Core counts matching docs/sql/full-shop-check.sql
         Assert.Equal(13, await db.Accounts.CountAsync());
@@ -67,14 +84,35 @@ public sealed class FullShopSeederTests
         Assert.Equal(12, await db.Notifications.CountAsync());
         Assert.True(await db.AuditLogs.AnyAsync(a => a.Source == "FullShopSeedV2"));
 
-        // Storefront V2 visibility & 3 images per product (1 Cover + 2 Detail)
-        var visibleV2 = await db.Products
+        // Verify all generated codes follow production source generators exactly
+        var allProducts = await db.Products.ToListAsync();
+        Assert.Equal(60, allProducts.Select(p => p.Barcode).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(allProducts, p =>
+        {
+            var expectedPrefix = p.SourceType switch
+            {
+                ProductSourceType.Consignment => "OCS",
+                ProductSourceType.Buyout => "BO",
+                ProductSourceType.StoreOwned => "SO",
+                _ => throw new InvalidOperationException()
+            };
+            Assert.Matches($"^{expectedPrefix}-\\d{{6}}-\\d{{4}}$", p.Barcode);
+        });
+        Assert.All(await db.ConsignmentContracts.ToListAsync(), c => Assert.Matches(@"^HD-\d{8}-\d{3}$", c.ContractNumber));
+        Assert.All(await db.Appointments.ToListAsync(), a => Assert.Matches(@"^APT-\d{6}-\d{4}$", a.TrackingNumber ?? ""));
+        Assert.All(await db.Buyouts.ToListAsync(), b => Assert.Matches(@"^BO-\d{8}-\d{4}$", b.BuyoutNumber));
+        Assert.All(await db.SaleInvoices.ToListAsync(), i => Assert.Matches(@"^INV\d{17}$", i.InvoiceNumber));
+        Assert.All(await db.Payouts.ToListAsync(), p => Assert.Matches(@"^PO-\d{14}-[a-f0-9]{10}$", p.PayoutNumber));
+        Assert.All(await db.DonationReceipts.ToListAsync(), r => Assert.Matches(@"^QG-[a-f0-9]{32}$", r.ReceiptNumber));
+
+        // Storefront visibility & 3 images per product (1 Cover + 2 Detail)
+        var visibleStorefront = await db.Products
             .Include(p => p.Category).Include(p => p.Brand).Include(p => p.Images)
             .Where(p => p.Status == ProductStatus.OnSale && !p.IsReservedForWithdrawal &&
-                        p.Category.IsActive && p.Brand.IsActive && p.Barcode.StartsWith("V2-"))
+                        p.Category.IsActive && p.Brand.IsActive)
             .ToListAsync();
-        Assert.Equal(32, visibleV2.Count);
-        Assert.All(visibleV2, p =>
+        Assert.Equal(32, visibleStorefront.Count);
+        Assert.All(visibleStorefront, p =>
         {
             Assert.Equal(1, p.Images.Count(i => i.ImageType == ProductImageType.Cover));
             Assert.Equal(2, p.Images.Count(i => i.ImageType == ProductImageType.Detail));
@@ -82,10 +120,10 @@ public sealed class FullShopSeederTests
         Assert.Equal(96, await db.ProductImages.Select(i => i.Url).Distinct().CountAsync());
 
         // Price >= 500k and pants sizes 29..32 filter coverage
-        Assert.True(visibleV2.Count(p => p.ListedPrice >= 500_000m) >= 4);
+        Assert.True(visibleStorefront.Count(p => p.ListedPrice >= 500_000m) >= 4);
         foreach (var size in new[] { "29", "30", "31", "32", "S", "M", "L", "XL", "FreeSize" })
         {
-            Assert.Contains(visibleV2, p => p.Size == size);
+            Assert.Contains(visibleStorefront, p => p.Size == size);
         }
 
         // Contract document snapshots match ActualItemCount
@@ -141,14 +179,19 @@ public sealed class FullShopSeederTests
             Guid.Parse("10000000-0000-0000-0000-000000000004"), CancellationToken.None);
         Assert.True(customerPayouts.IsSuccess);
         Assert.Equal(2, customerPayouts.Data!.Count);
-        Assert.Contains(customerPayouts.Data!, p => p.Status == "Transferred" && p.PayoutNumber == "CT-SG-003");
-        Assert.Contains(customerPayouts.Data!, p => p.Status == "Completed" && p.PayoutNumber == "CT-SG-005");
+        Assert.Contains(customerPayouts.Data!, p => p.Status == "Transferred" && p.TotalAmount == 386_250m);
+        Assert.Contains(customerPayouts.Data!, p => p.Status == "Completed" && p.TotalAmount == 446_250m);
 
-        // KG-SG-007 is ready for live final settlement creation
+        // Contract 7 (Id 50-07) is ready for live final settlement creation
         var contracts = await settlementService.ContractsAsync(CancellationToken.None);
         Assert.True(contracts.IsSuccess);
-        var readyContract = Assert.Single(contracts.Data!, c => c.ContractNumber == "KG-SG-007");
+        var readyContract = Assert.Single(contracts.Data!, c => c.ContractId == Guid.Parse("50000000-0000-0000-0000-000000000007"));
         Assert.Equal("ReadyFinal", readyContract.EligibilityKind);
         Assert.Equal(435_000m, readyContract.EligiblePayoutAmount);
+
+        // Notifications should reference generated codes, never legacy V2-/LS-/KG-SG-/MD-SG-/CT-SG- prefixes
+        var notifications = await db.Notifications.ToListAsync();
+        Assert.All(notifications, n =>
+            Assert.DoesNotMatch(new Regex(@"\b(V2|LS|KG-SG|MD-SG|CT-SG)-"), n.Content));
     }
 }

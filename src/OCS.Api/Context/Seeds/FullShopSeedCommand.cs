@@ -84,7 +84,9 @@ internal static class FullShopSeedCommand
         var count = await db.Products.CountAsync(ct);
         var visible = await db.Products.CountAsync(p => p.Status == Consts.ProductStatus.OnSale &&
             !p.IsReservedForWithdrawal && p.Category.IsActive && p.Brand.IsActive &&
-            p.Barcode.StartsWith("V2-") &&
+            ((p.SourceType == Consts.ProductSourceType.Consignment && p.Barcode.StartsWith("OCS-")) ||
+             (p.SourceType == Consts.ProductSourceType.Buyout && p.Barcode.StartsWith("BO-")) ||
+             (p.SourceType == Consts.ProductSourceType.StoreOwned && p.Barcode.StartsWith("SO-"))) &&
             p.Images.Any(i => i.ImageType == Consts.ProductImageType.Cover) &&
             p.Images.Count(i => i.ImageType == Consts.ProductImageType.Detail) == 2, ct);
         if (visible != 32 || count != 60 || await db.ConsignmentContracts.AnyAsync(
