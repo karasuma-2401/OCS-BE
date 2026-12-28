@@ -84,7 +84,7 @@ public sealed class ContractServiceTests
         var previewWord = await service.PreviewWordAsync(request, employee.Id, default);
         Assert.True(previewWord.IsSuccess, previewWord.Error?.Message);
         using (var document = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(previewWord.Data!), false))
-            Assert.Contains("Khách xem trước", document.MainDocumentPart!.Document.Body!.InnerText);
+            Assert.Contains("Khách xem trước", document.MainDocumentPart!.Document!.Body!.InnerText);
         Assert.DoesNotContain(db.ChangeTracker.Entries(), x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
         Assert.Empty(db.CustomerProfiles);
         Assert.Empty(db.ConsignmentContracts);

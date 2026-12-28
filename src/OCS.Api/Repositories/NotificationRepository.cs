@@ -16,9 +16,9 @@ public sealed class NotificationRepository(AppDbContext dbContext) : INotificati
         if (category is null) return rows.Take(limit).AsAsyncEnumerable();
         // Older rows have no stored category. The service classifies those before taking the page.
         var normalized = category.ToUpperInvariant();
-#pragma warning disable CA1304, CA1311 // Both EF providers translate ToUpper() to the database UPPER function.
+#pragma warning disable CA1304, CA1311, CA1862 // Both EF providers translate ToUpper() to the database UPPER function.
         return rows.Where(n => n.Category == null || n.Category.ToUpper() == normalized).AsAsyncEnumerable();
-#pragma warning restore CA1304, CA1311
+#pragma warning restore CA1304, CA1311, CA1862
     }
 
     public Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default) =>

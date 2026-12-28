@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
 using OCS.Api.Entities;
+using OCS.Api.Models.Products;
 using OCS.Api.Services;
 using System.Security.Claims;
 using System.Buffers.Binary;
@@ -25,7 +26,7 @@ public sealed class WordTemplateTests
         var bytes = WordTemplateSamples.Create(kind);
         Assert.Empty(WordTemplateValidator.Validate(bytes, kind));
         using var document = WordprocessingDocument.Open(new MemoryStream(bytes), false);
-        Assert.Empty(document.MainDocumentPart!.Document.Body!.Descendants<SdtRun>());
+        Assert.Empty(document.MainDocumentPart!.Document!.Body!.Descendants<SdtRun>());
         Assert.Empty(new OpenXmlValidator().Validate(document));
     }
 
@@ -36,7 +37,7 @@ public sealed class WordTemplateTests
         using var stream = new MemoryStream(); stream.Write(bytes); stream.Position = 0;
         using (var document = WordprocessingDocument.Open(stream, true))
         {
-            var text = document.MainDocumentPart!.Document.Body!.Descendants<Text>().Single(t => t.Text == "[Họ tên khách hàng]");
+            var text = document.MainDocumentPart!.Document!.Body!.Descendants<Text>().Single(t => t.Text == "[Họ tên khách hàng]");
             text.Text = "[Tên sai]";
             document.MainDocumentPart.Document.Save();
         }
@@ -52,7 +53,7 @@ public sealed class WordTemplateTests
         using var stream = new MemoryStream(); stream.Write(template); stream.Position = 0;
         using (var document = WordprocessingDocument.Open(stream, true))
         {
-            var text = document.MainDocumentPart!.Document.Body!.Descendants<Text>().Single(t => t.Text == "[Họ tên khách hàng]");
+            var text = document.MainDocumentPart!.Document!.Body!.Descendants<Text>().Single(t => t.Text == "[Họ tên khách hàng]");
             var run = (Run)text.Parent!; text.Text = "[Họ tên "; run.InsertAfterSelf(new Run(new Text("khách hàng]")));
             document.MainDocumentPart.Document.Save();
         }
@@ -62,7 +63,7 @@ public sealed class WordTemplateTests
          new Dictionary<string, string?> { ["product.index"] = "2", ["product.name"] = "Váy đỏ" }];
         var result = WordTemplateFiller.Fill(stream.ToArray(), WordTemplateSamples.Contract, values, rows);
         using var filled = WordprocessingDocument.Open(new MemoryStream(result), false);
-        var body = filled.MainDocumentPart!.Document.Body!;
+        var body = filled.MainDocumentPart!.Document!.Body!;
         Assert.Contains("Trần Ánh", body.InnerText);
         Assert.Equal(3, body.Descendants<TableRow>().Count());
         Assert.Contains("Áo khoác", body.Descendants<TableRow>().ElementAt(1).InnerText);
@@ -76,7 +77,7 @@ public sealed class WordTemplateTests
         var result = WordTemplateFiller.Fill(WordTemplateSamples.Create(WordTemplateSamples.Contract), WordTemplateSamples.Contract,
             new Dictionary<string, string?>(), images: new Dictionary<string, byte[]> { ["customer.signature"] = png });
         using var document = WordprocessingDocument.Open(new MemoryStream(result), false);
-        Assert.Single(document.MainDocumentPart!.Document.Body!.Descendants<Drawing>());
+        Assert.Single(document.MainDocumentPart!.Document!.Body!.Descendants<Drawing>());
         Assert.DoesNotContain("[Chữ ký khách hàng]", document.MainDocumentPart.Document.Body.InnerText);
     }
 
@@ -94,7 +95,7 @@ public sealed class WordTemplateTests
         var result = WordTemplateFiller.FillProducts(WordTemplateSamples.Create(WordTemplateSamples.Product),
             [WordTemplateData.Product(first, "Nhãn A", "Áo", "Kệ 1"), WordTemplateData.Product(second, "Nhãn B", "Váy", "Kệ 2")], [image1, image2]);
         using var document = WordprocessingDocument.Open(new MemoryStream(result), false);
-        var body = document.MainDocumentPart!.Document.Body!;
+        var body = document.MainDocumentPart!.Document!.Body!;
         Assert.Contains("Áo khoác", body.InnerText);
         Assert.Contains("Váy đỏ", body.InnerText);
         Assert.Equal(2, body.Descendants<Drawing>().Count());
@@ -134,7 +135,7 @@ public sealed class WordTemplateTests
             stream.Write(bytes); stream.Position = 0;
             using (var word = WordprocessingDocument.Open(stream, true))
             {
-                word.MainDocumentPart!.Document.Body!.Descendants<Text>().Single(text => text.Text == WordTemplateSamples.TermsInstruction).Text = "Điều khoản mẫu để kiểm thử.";
+                word.MainDocumentPart!.Document!.Body!.Descendants<Text>().Single(text => text.Text == WordTemplateSamples.TermsInstruction).Text = "Điều khoản mẫu để kiểm thử.";
                 word.MainDocumentPart.Document.Save();
             }
             bytes = stream.ToArray();
@@ -171,7 +172,7 @@ public sealed class WordTemplateTests
         var wordResponse = Assert.IsType<FileContentResult>(await controller.DownloadWord(request));
         Assert.Equal("application/vnd.openxmlformats-officedocument.wordprocessingml.document", wordResponse.ContentType);
         using var document = WordprocessingDocument.Open(new MemoryStream(wordResponse.FileContents), false);
-        Assert.Contains("Áo xanh", document.MainDocumentPart!.Document.Body!.InnerText);
+        Assert.Contains("Áo xanh", document.MainDocumentPart!.Document!.Body!.InnerText);
         Assert.Contains("180.000 đ", document.MainDocumentPart.Document.Body.InnerText);
         Assert.Single(document.MainDocumentPart.Document.Body.Descendants<Drawing>());
         Assert.IsType<NotFoundObjectResult>(await controller.Preview(new WordProductDocumentRequest([Guid.NewGuid()])));

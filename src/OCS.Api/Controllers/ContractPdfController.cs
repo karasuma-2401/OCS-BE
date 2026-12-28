@@ -1,10 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using OCS.Api.Authorization;
 using OCS.Api.Interfaces.Services;
 using OCS.Api.Context;
 using OCS.Api.Entities;
-using OCS.Api.Extensions;
 using Microsoft.EntityFrameworkCore;
 using OCS.Api.Consts;
 
@@ -15,7 +13,7 @@ namespace OCS.Api.Controllers;
 [Route("api/contracts")]
 [Authorize(Roles = "Admin,Manager,Staff")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ContractPdfController(IContractService contracts, IAuthorizationService authorization, AppDbContext db) : ControllerBase
+public sealed class ContractPdfController(IContractService contracts, AppDbContext db) : ControllerBase
 {
     /// <summary>Dữ liệu để hiển thị hợp đồng trên web.</summary>
     [HttpGet("{id}/web")]
@@ -30,8 +28,6 @@ public sealed class ContractPdfController(IContractService contracts, IAuthoriza
     [HttpGet("{id:guid}/web")]
     public async Task<IActionResult> Web(Guid id, CancellationToken cancellationToken)
     {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded) return Forbid();
         var contract = await db.ConsignmentContracts.AsNoTracking()
             .Include(x => x.Customer).ThenInclude(x => x!.Account)
             .Include(x => x.Appointment).ThenInclude(x => x!.Customer).ThenInclude(x => x!.Account)
@@ -201,8 +197,6 @@ public sealed class ContractPdfController(IContractService contracts, IAuthoriza
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Pdf(Guid id, CancellationToken cancellationToken)
     {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded) return Forbid();
         var content = await contracts.GetPdfAsync(id, cancellationToken);
         return content is null || !content.AsSpan().StartsWith("%PDF"u8) ? NotFound() : File(content, "application/pdf");
     }
@@ -211,8 +205,6 @@ public sealed class ContractPdfController(IContractService contracts, IAuthoriza
     [HttpGet("{id:guid}/document")]
     public async Task<IActionResult> Document(Guid id, CancellationToken cancellationToken)
     {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded) return Forbid();
         var content = await contracts.GetPdfAsync(id, cancellationToken);
         if (content is null) return NotFound();
         if (content.AsSpan().StartsWith("%PDF"u8)) return File(content, "application/pdf");
@@ -224,8 +216,6 @@ public sealed class ContractPdfController(IContractService contracts, IAuthoriza
     [HttpGet("{id:guid}/barcode-products")]
     public async Task<IActionResult> BarcodeProducts(Guid id, CancellationToken cancellationToken)
     {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded) return Forbid();
         var products = await contracts.GetBarcodeProductsAsync(id, cancellationToken);
         return products is null ? NotFound() : Ok(products);
     }

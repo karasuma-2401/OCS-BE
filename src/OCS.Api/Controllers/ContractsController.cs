@@ -126,24 +126,14 @@ public sealed class ContractsController(IContractService contracts, IAuthorizati
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(ContractResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
-    {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded)
-            return Forbid();
-        return (await contracts.GetAsync(id, cancellationToken)).ToActionResult(this);
-    }
+    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken) =>
+        (await contracts.GetAsync(id, cancellationToken)).ToActionResult(this);
 
     /// <summary>Lấy thông tin chi tiết hợp đồng để hiển thị và in ấn trên giao diện web.</summary>
     [HttpGet("{id}/detail")]
     [ProducesResponseType(typeof(ContractDetailDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetDetail(string id, CancellationToken cancellationToken)
-    {
-        if (!User.IsInRole("Admin") && !User.IsInRole("Manager") && !User.IsInRole("Staff") &&
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.CustomersRead)).Succeeded)
-            return Forbid();
-        return (await contracts.GetDetailAsync(id, cancellationToken)).ToActionResult(this);
-    }
+    public async Task<IActionResult> GetDetail(string id, CancellationToken cancellationToken) =>
+        (await contracts.GetDetailAsync(id, cancellationToken)).ToActionResult(this);
 
 }

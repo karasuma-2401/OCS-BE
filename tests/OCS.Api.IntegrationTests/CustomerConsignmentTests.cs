@@ -407,7 +407,7 @@ public sealed class CustomerConsignmentTests
             new Amazon.S3.AmazonS3Config { ServiceURL = "https://storage.example.com", ForcePathStyle = true });
         using var provider = new ServiceCollection().AddSingleton<Amazon.S3.IAmazonS3>(client).BuildServiceProvider();
         var store = new PrivateProductImageStore(provider, Microsoft.Extensions.Options.Options.Create(
-            new OCS.Api.Storage.R2Options { BucketName = "private", PublicBaseUrl = "https://cdn.example.com/items" }));
+            new OCS.Api.Configuration.R2Options { BucketName = "private", PublicBaseUrl = "https://cdn.example.com/items" }));
         Assert.Equal("folder/image.png", store.GetKey("https://cdn.example.com/items/folder/image.png"));
         Assert.Equal("folder/image.png", store.GetKey("r2://private/folder/image.png"));
         Assert.Null(store.GetKey("r2://other/folder/image.png"));

@@ -15,7 +15,7 @@ namespace OCS.Api.Controllers;
 public sealed class CustomerWorkspaceController(CustomerWorkspaceService service) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> List(string? query, AccountStatus? status, int page = 1, int pageSize = 10, CancellationToken ct = default, bool activeContract = false)
+    public async Task<IActionResult> List(string? query, AccountStatus? status, int page = 1, int pageSize = 10, bool activeContract = false, CancellationToken ct = default)
     {
         if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100 || query?.Length > 200 || (status.HasValue && !Enum.IsDefined(status.Value))) return BadRequest();
         return Ok(await service.ListAsync(query, status, page, pageSize, ct, activeContract));

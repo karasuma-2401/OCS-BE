@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using OCS.Api.Context;
 using OCS.Api.Entities;
 using OCS.Api.Authorization;
+using OCS.Api.Models.Authorization;
 
 namespace OCS.Api.Controllers;
 
@@ -134,15 +135,3 @@ public sealed class RolePermissionsController(AppDbContext dbContext) : Controll
         return Ok(new RolePermissionsDto(role.Id, role.Code, role.Name, role.Description, codes, role.Code == "Admin"));
     }
 }
-
-public sealed record PermissionDto(string Code, string Name, string? Description, bool IsRequiredForAdmin, IReadOnlyList<string> AllowedRoleCodes);
-
-public sealed record RolePermissionsDto(
-    Guid Id,
-    string Code,
-    string Name,
-    string? Description,
-    IReadOnlyList<string> PermissionCodes,
-    bool IsProtected);
-
-public sealed record ReplaceRolePermissionsRequest(string[] PermissionCodes, string[]? ExpectedPermissionCodes = null);

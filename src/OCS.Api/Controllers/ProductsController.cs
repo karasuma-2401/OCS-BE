@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using OCS.Api.Common;
-using OCS.Api.Contracts.Products;
 using OCS.Api.Authorization;
 using OCS.Api.Extensions;
 using OCS.Api.Interfaces.Services;
@@ -33,7 +32,7 @@ public class ProductsController(IProductService productService) : ControllerBase
     public async Task<IActionResult> GetPublicDetail(Guid id, CancellationToken cancellationToken)
     {
         var result = await productService.GetPublicProductDetailAsync(id, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpGet("{id:guid}")]
@@ -41,7 +40,7 @@ public class ProductsController(IProductService productService) : ControllerBase
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var result = await productService.GetByIdAsync(id, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpGet("barcode/{barcode}")]
@@ -49,7 +48,7 @@ public class ProductsController(IProductService productService) : ControllerBase
     public async Task<IActionResult> GetByBarcode(string barcode, CancellationToken cancellationToken)
     {
         var result = await productService.GetByBarcodeAsync(barcode, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpPost]
@@ -58,7 +57,7 @@ public class ProductsController(IProductService productService) : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateProductDto dto, CancellationToken cancellationToken)
     {
         var result = await productService.CreateAsync(dto, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 }
 

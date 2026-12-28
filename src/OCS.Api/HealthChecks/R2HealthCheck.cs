@@ -3,7 +3,7 @@ using Amazon.S3.Model;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
-using OCS.Api.Storage;
+using OCS.Api.Configuration;
 
 namespace OCS.Api.HealthChecks;
 

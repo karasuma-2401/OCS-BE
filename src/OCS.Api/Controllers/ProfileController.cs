@@ -1,18 +1,15 @@
-using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Models.Accounts;
 
 namespace OCS.Api.Controllers;
-
-public sealed record UpdateOwnProfileRequest(
-    [property: Required, StringLength(150)] string FullName,
-    [property: Required, RegularExpression(@"^0[0-9]{9}$")] string PhoneNumber);
 
 [ApiController]
 [Authorize]
@@ -72,7 +69,7 @@ public sealed class ProfileController(AppDbContext db, TimeProvider clock) : Con
     [Authorize(Roles = "Customer")]
     public async Task<IActionResult> Summary(CancellationToken ct)
     {
-        var localNow = clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7));
+        var localNow = VietnamTime.Now(clock);
         var today = DateOnly.FromDateTime(localNow.DateTime);
         var time = TimeOnly.FromDateTime(localNow.DateTime);
         var onSale = await db.Products.CountAsync(p => p.ConsignmentContract != null && p.ConsignmentContract.CustomerId == AccountId && p.Status == ProductStatus.OnSale, ct);

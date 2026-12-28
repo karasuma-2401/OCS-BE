@@ -71,7 +71,7 @@ public sealed class WordDocumentsHttpTests
             stream.Write(contractTemplate); stream.Position = 0;
             using (var word = WordprocessingDocument.Open(stream, true))
             {
-                word.MainDocumentPart!.Document.Body!.Descendants<Text>().Single(x => x.Text == WordTemplateSamples.TermsInstruction).Text = "Điều khoản được quản lý xác nhận.";
+                word.MainDocumentPart!.Document!.Body!.Descendants<Text>().Single(x => x.Text == WordTemplateSamples.TermsInstruction).Text = "Điều khoản được quản lý xác nhận.";
                 word.MainDocumentPart.Document.Save();
             }
             contractTemplate = stream.ToArray();
@@ -125,7 +125,7 @@ public sealed class WordDocumentsHttpTests
         using var slipWord = await client.PostAsJsonAsync("/api/product-documents/word", new { productIds = new[] { productId } });
         Assert.True(slipWord.IsSuccessStatusCode, await slipWord.Content.ReadAsStringAsync());
         using var slipWordDoc = WordprocessingDocument.Open(new MemoryStream(await slipWord.Content.ReadAsByteArrayAsync()), false);
-        Assert.Contains("Áo mẫu", slipWordDoc.MainDocumentPart!.Document.Body!.InnerText);
+        Assert.Contains("Áo mẫu", slipWordDoc.MainDocumentPart!.Document!.Body!.InnerText);
         Assert.NotEmpty(slipWordDoc.MainDocumentPart.Document.Body.Descendants<Drawing>());
     }
 

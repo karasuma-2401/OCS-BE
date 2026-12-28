@@ -24,7 +24,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
         CancellationToken cancellationToken)
     {
         var result = await appointmentService.GetAvailableSlotsAsync(date, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -44,7 +44,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
         }
 
         var result = await appointmentService.CreateAsync(customerId, request, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -62,7 +62,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
         }
 
         var result = await appointmentService.GetCustomerHistoryAsync(customerId, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
             return Forbid();
 
         var result = await appointmentService.GetByIdAsync(id, currentUserId, isStaff, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
         }
 
         var result = await appointmentService.CancelByCustomerAsync(id, customerId, request, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -118,7 +118,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
         CancellationToken cancellationToken)
     {
         var result = await appointmentService.GetStaffAppointmentsAsync(date, timeSlotId, status, search, fromDate, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -134,7 +134,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     {
         var staffId = GetCurrentUserId();
         var result = await appointmentService.UpdateStatusByStaffAsync(id, request, staffId, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     /// <summary>
@@ -149,7 +149,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     {
         var staffId = GetCurrentUserId();
         var result = await appointmentService.StartReceptionAsync(id, staffId, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     private Guid GetCurrentUserId()

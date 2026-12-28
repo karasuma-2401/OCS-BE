@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Models.Contracts;
 using OCS.Api.Services;
 using System.Security.Claims;
 using DocumentFormat.OpenXml.Packaging;
@@ -111,6 +112,3 @@ public sealed class WordTemplateSamplesController(AppDbContext db) : ControllerB
         return Ok(new { exists = true, version = template.Version, updatedAt = template.UpdatedAt });
     }
 }
-
-/// <summary>Kết quả kiểm tra các ô trong mẫu Word.</summary>
-public sealed record WordTemplateValidationResponse(bool Valid, IReadOnlyList<string> Errors);

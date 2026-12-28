@@ -11,7 +11,6 @@ using OCS.Api.Entities;
 using OCS.Api.Models.Pos;
 using OCS.Api.Models.Settlements;
 using OCS.Api.Services;
-using OCS.Api.Storage;
 
 namespace OCS.Api.IntegrationTests;
 

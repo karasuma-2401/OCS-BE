@@ -17,7 +17,7 @@ using Microsoft.AspNetCore.TestHost;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
-using OCS.Api.Contracts.Categories;
+using OCS.Api.Models.Categories;
 using OCS.Api.Entities;
 using OCS.Api.Models.Buyouts;
 using OCS.Api.Models.Consignments;
@@ -49,7 +49,9 @@ public sealed class BuyoutWorkflowTests
         Assert.Equal(AccountStatus.PendingActivation, stored.Account.Status);
         Assert.Equal("Test Reception", stored.Account.FullName);
         Assert.Equal(AccountType.Customer, stored.Account.AccountType);
+#pragma warning disable CA1304, CA1311, CA1862 // EF Core translates ToLower().Contains() inside query expressions.
         Assert.Contains(await db.CustomerProfiles.AsNoTracking().Where(c => c.Status == CustomerStatus.Active && c.Account.AccountType == AccountType.Customer && (c.Account.Status == AccountStatus.Active || c.Account.Status == AccountStatus.PendingActivation) && c.Account.FullName.ToLower().Contains("reception")).Select(c => c.Id).ToListAsync(), id => id == account.Id);
+#pragma warning restore CA1304, CA1311, CA1862
         Assert.Contains((await service.FindCustomersAsync(staff, "Reception", default)).Data!, c => c.Id == account.Id);
         Assert.Contains((await service.FindCustomersAsync(staff, "098765", default)).Data!, c => c.Id == account.Id);
         var inspection = await service.InspectAsync(staff, new(account.Id, "Jacket", "M", null, 90, brand, category, "Passed", true), default);

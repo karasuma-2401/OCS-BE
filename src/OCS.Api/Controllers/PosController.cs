@@ -23,7 +23,7 @@ public class PosController(
     public async Task<IActionResult> LookupForPos(string identifier, CancellationToken cancellationToken)
     {
         var result = await posService.LookupPosProductAsync(identifier, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpPost("checkout/cash")]

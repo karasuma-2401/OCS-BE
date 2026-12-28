@@ -10,20 +10,23 @@ namespace OCS.Api.IntegrationTests;
 
 public sealed partial class EarlyWithdrawalTests
 {
+    private static readonly string[] ExpectedCompositeKeyColumns = ["EarlyWithdrawalId", "ProductId"];
+    private static readonly string[] ExpectedProductIdColumns = ["ProductId"];
+
     [Fact]
     public void ProductIndexAllowsHistoryButCompositeKeyStillRejectsDuplicateLines()
     {
         using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql("Host=localhost;Database=model_only;Username=test;Password=test").Options);
         var entity = db.Model.FindEntityType(typeof(EarlyWithdrawalItem))!;
-        Assert.False(Assert.Single(entity.GetIndexes(), index => index.Properties.Select(p => p.Name).SequenceEqual(["ProductId"])).IsUnique);
-        Assert.Equal(new[] { "EarlyWithdrawalId", "ProductId" }, entity.FindPrimaryKey()!.Properties.Select(p => p.Name));
+        Assert.False(Assert.Single(entity.GetIndexes(), index => index.Properties.Select(p => p.Name).SequenceEqual(ExpectedProductIdColumns)).IsUnique);
+        Assert.Equal(ExpectedCompositeKeyColumns, entity.FindPrimaryKey()!.Properties.Select(p => p.Name));
         Assert.True(db.Model.FindEntityType(typeof(Product))!.FindProperty(nameof(Product.InventoryVersion))!.IsConcurrencyToken);
         var migration = new OCS.Api.Context.Migrations.AllowEarlyWithdrawalResubmission();
         var index = Assert.Single(migration.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation>());
         Assert.False(index.IsUnique);
         Assert.Equal("EarlyWithdrawalItems", index.Table);
-        Assert.Equal(new[] { "ProductId" }, index.Columns);
+        Assert.Equal(ExpectedProductIdColumns, index.Columns);
     }
 
     [Fact]

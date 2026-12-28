@@ -51,13 +51,15 @@ public sealed class ManagedTimeSlotTests
     public void ControllerAllowsOnlyManagerAndAdmin() =>
         Assert.Equal("Admin,Manager", typeof(ManagedTimeSlotsController).GetCustomAttribute<AuthorizeAttribute>()!.Roles);
 
+    private static readonly string[] ConcurrentBookingPhones = ["0900000001", "0900000002"];
+
     [PostgresFact]
     public async Task ConcurrentBookingsCannotExceedCapacityAcrossContexts()
     {
         await using var database = await TestDatabase.CreateAsync();
         await using var setup = database.Context();
         var slot = new AppointmentTimeSlot { StartTime = new TimeOnly(8, 0), EndTime = new TimeOnly(9, 0), MaxCustomers = 1 };
-        var accounts = new[] { "0900000001", "0900000002" }.Select(phone => new Account { FullName = "Khách", PhoneNumber = phone, AccountType = AccountType.Customer }).ToArray();
+        var accounts = ConcurrentBookingPhones.Select(phone => new Account { FullName = "Khách", PhoneNumber = phone, AccountType = AccountType.Customer }).ToArray();
         setup.AppointmentTimeSlots.Add(slot);
         setup.CustomerProfiles.AddRange(accounts.Select(account => new CustomerProfile { Id = account.Id, Account = account }));
         await setup.SaveChangesAsync();

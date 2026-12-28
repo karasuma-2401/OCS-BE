@@ -10,7 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using OCS.Api.Common;
 using OCS.Api.Consts;
-using OCS.Api.Contracts.Products;
 using OCS.Api.Context;
 using OCS.Api.Context.Seeds;
 using OCS.Api.Auditing;

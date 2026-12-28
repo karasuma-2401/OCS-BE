@@ -31,13 +31,15 @@ services:
 
   tunnel:
     image: ngrok/ngrok:latest
+    profiles:
+      - tunnel
     restart: unless-stopped
     command:
       - "http"
       - "api:8080"
-      - "--url=${NGROK_DOMAIN:-unorderable-eventful-lovetta.ngrok-free.dev}"
+      - "--url=${NGROK_DOMAIN:-}"
     environment:
-      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:-}
     depends_on:
       - api
 

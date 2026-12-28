@@ -39,7 +39,7 @@ public sealed class NotificationsController(
     {
         var userId = GetCurrentUserId();
         var result = await notificationService.MarkAsReadAsync(id, userId, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpPatch("read-all")]
@@ -47,7 +47,7 @@ public sealed class NotificationsController(
     {
         var userId = GetCurrentUserId();
         var result = await notificationService.MarkAllAsReadAsync(userId, cancellationToken);
-        return result.ToActionResult();
+        return result.ToActionResult(this);
     }
 
     [HttpGet("fcm/status")]

@@ -1,5 +1,4 @@
 using OCS.Api.Common;
-using OCS.Api.Contracts.Products;
 using OCS.Api.Models.Products;
 
 namespace OCS.Api.Interfaces.Services;

@@ -1,5 +1,5 @@
 using OCS.Api.Common;
-using OCS.Api.Contracts.Products;
+using OCS.Api.Models.Products;
 using OCS.Api.Entities;
 
 namespace OCS.Api.Interfaces.Repositories;

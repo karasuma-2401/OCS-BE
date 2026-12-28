@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OCS.Api.Context;
-using OCS.Api.Contracts.Categories;
+using OCS.Api.Models.Categories;
 
 namespace OCS.Api.Controllers;
 

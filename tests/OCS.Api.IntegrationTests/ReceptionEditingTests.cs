@@ -56,7 +56,7 @@ public sealed class ReceptionEditingTests
         var changed = await db.Products.SingleAsync(p => p.Name == "A");
         changed.Name = "Tên đã đổi trong kho";
         await db.SaveChangesAsync();
-        var controller = new ContractPdfController(new ContractService(db), null!, db)
+        var controller = new ContractPdfController(new ContractService(db), db)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "Admin")], "test")) } }
         };

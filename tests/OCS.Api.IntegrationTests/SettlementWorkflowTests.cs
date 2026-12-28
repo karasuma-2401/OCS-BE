@@ -9,7 +9,7 @@ using OCS.Api.Context;
 using OCS.Api.Entities;
 using OCS.Api.Models.Settlements;
 using OCS.Api.Services;
-using OCS.Api.Storage;
+using OCS.Api.Configuration;
 
 namespace OCS.Api.IntegrationTests;
 

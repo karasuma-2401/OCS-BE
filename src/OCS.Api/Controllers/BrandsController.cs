@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using OCS.Api.Common;
 using OCS.Api.Context;
-using OCS.Api.Contracts.Brands;
+using OCS.Api.Models.Brands;
 
 namespace OCS.Api.Controllers;
 

@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
-using OCS.Api.Contracts.Products;
+using OCS.Api.Models.Products;
 using OCS.Api.Entities;
 using OCS.Api.Interfaces.Repositories;
 

@@ -15,16 +15,20 @@ Toàn bộ backend nằm gọn trong `src/OCS.Api`:
 | Thư mục | Vai trò |
 | --- | --- |
 | `Controllers/` | HTTP REST endpoints, attribute routing, authorization. |
-| `Services/` | Hiện thực nghiệp vụ (business logic): `AuthService`, `ProductService`, `TokenService`, `PasswordHasher`. |
-| `Repositories/` | Hiện thực `UnitOfWork` và các repository (`ProductRepository`, `AuthRepository`), truy vấn qua EF Core. |
+| `Services/` | Nghiệp vụ phân nhóm theo domain (`Auth/`, `Consignments/`, `Contracts/`, `Documents/`, `Inventory/`, `Pos/`, `Settlements/`, `Notifications/`, `System/`). |
+| `Jobs/` | Tác vụ nền Hangfire (`AppointmentReminderJob`, `ExpiryProcessingJob`, `PayoutAutoCompletionJob`). |
+| `Email/` | Template và gửi email (`EmailTemplateBuilder`, `SmtpEmailSender`). |
+| `Auditing/` | Ngữ cảnh audit (`HttpAuditContext`, `SystemAuditContext`). |
+| `Configuration/` | Options & cấu hình startup (`AuthOptions`, `EmailOptions`, `FirebaseOptions`, `OtpOptions`, `R2Options`, `VietQrOptions`, `ProductionConfiguration`). |
+| `Repositories/` | Hiện thực `UnitOfWork` và các repository, truy vấn qua EF Core. |
 | `Interfaces/` | Khai báo abstraction: `Interfaces/Services/` và `Interfaces/Repositories/`. |
 | `Entities/` | Domain entities, quan hệ dữ liệu và `BaseEntity`. |
 | `Context/` | EF Core `AppDbContext`, Fluent API configurations (`Config/`), migrations, interceptors và seeds. |
 | `Models/` | Data Transfer Objects (DTOs) cho request/response giữa Client và API. |
-| `Common/` | Các cấu trúc chuẩn dùng chung: `Result<T>`, `ApplicationError`, `PagedRequest`, `PagedResponse`, `ApiErrorCodes`. |
+| `Common/` | Các cấu trúc chuẩn dùng chung: `Result<T>`, `ApplicationError`, `PagedRequest`, `PagedResponse`, `ApiErrorCodes`, `VietnamTime`. |
 | `Consts/` | Các enum định danh trạng thái, vai trò và phân loại nghiệp vụ. |
-| `Extensions/` | Đăng ký dịch vụ DI (`ServiceCollectionExtensions`), ánh xạ kết quả (`ResultExtensions`), cấu hình API (`ApiConventionExtensions`). |
-| `Storage/` | Cấu hình và service làm việc với Cloudflare R2 qua S3 API. |
+| `Extensions/` | Đăng ký DI & pipeline (`ServiceCollectionExtensions`, `AuthenticationExtensions`, `InfrastructureExtensions`, `WebApplicationExtensions`, `CliCommandRunner`, `ResultExtensions`, `ApiConventionExtensions`). |
+| `Storage/` | Triển khai lưu trữ Cloudflare R2 (`R2StorageService`, `ImageFormatValidator`). |
 
 ## Luồng một request
 
@@ -51,7 +55,7 @@ Các cấu hình là environment variable của ASP.NET Core. Chỉ commit giá 
 
 ## Persistence và audit
 
-`AppDbContext` chứa 30 `DbSet` và nạp toàn bộ entity configuration từ thư mục `Context/Config`. Schema PostgreSQL được quản lý bằng EF Core migration; [DatabaseScript.txt](DatabaseScript.txt) là script idempotent để triển khai database.
+`AppDbContext` chứa 47 `DbSet` và nạp toàn bộ entity configuration từ `Context/Config`. Schema PostgreSQL được quản lý bằng EF Core migration; [DatabaseScript.txt](DatabaseScript.txt) là bản script tham khảo cũ (nguồn chuẩn là các file migration trong `Context/Migrations`).
 
 - `TimestampSaveChangesInterceptor` tự động cập nhật `CreatedAt` và `UpdatedAt` cho entity kế thừa `BaseEntity`.
 - `AuditSaveChangesInterceptor` ghi nhận lịch sử thay đổi thông qua `IAuditContext` (`HttpAuditContext` hoặc `SystemAuditContext`).
