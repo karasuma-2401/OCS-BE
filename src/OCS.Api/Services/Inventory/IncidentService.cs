@@ -1,15 +1,20 @@
 using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Incidents;
 
 namespace OCS.Api.Services;
 
-public sealed class IncidentService(AppDbContext db, TimeProvider clock)
+public sealed class IncidentService(
+    AppDbContext db,
+    TimeProvider clock,
+    INotificationService? notifications = null)
 {
     private const int ProductSearchLimit = 8;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -173,8 +178,36 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
             OccurredAt = now,
             Reason = "Tạm giữ sản phẩm trong khi thẩm định biên bản sự cố"
         });
+        var contractNumber = product.ConsignmentContract?.ContractNumber ?? string.Empty;
+        var pendingNotices = new List<Notification>();
+        var reviewers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+        foreach (var reviewerId in reviewers)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                reviewerId,
+                "Sự cố tại kho cần duyệt",
+                $"Sản phẩm {product.Name} ({product.Barcode}) thuộc hợp đồng {contractNumber} có biên bản sự cố mới đang chờ thẩm định bồi thường.",
+                "Consignment",
+                "/shop/incidents",
+                now,
+                actor));
+        }
+        if (product.ConsignmentContract?.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                customerId,
+                "Thông báo ghi nhận sự cố sản phẩm ký gửi",
+                $"Cửa hàng đã lập biên bản sự cố cho sản phẩm {product.Name} ({product.Barcode}) thuộc hợp đồng {contractNumber} và đang thẩm định mức bồi thường.",
+                "Consignment",
+                "/my-consignments",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(report, product));
     }
 
@@ -192,13 +225,30 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
         if (added is null) return Invalid<IncidentResponse>("INCIDENT.EVIDENCE", "Đường dẫn ảnh chứng cứ không hợp lệ.");
         var evidence = existing.Concat(added).Distinct(StringComparer.Ordinal).ToArray();
         if (evidence.Length > 10) return Invalid<IncidentResponse>("INCIDENT.EVIDENCE_LIMIT", "Tối đa 10 ảnh cho mỗi biên bản.");
+        var now = clock.GetUtcNow();
         report.Description = request.Description.Trim();
         report.EvidenceUrls = JsonSerializer.Serialize(evidence, JsonOptions);
         report.Status = IncidentStatus.Pending;
         report.ReviewNote = null;
-        report.UpdatedAt = clock.GetUtcNow();
+        report.UpdatedAt = now;
+        var pendingNotices = new List<Notification>();
+        var reviewers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+        foreach (var reviewerId in reviewers)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                reviewerId,
+                "Biên bản sự cố đã bổ sung chờ duyệt lại",
+                $"Nhân viên đã bổ sung chứng cứ cho biên bản sự cố sản phẩm {report.Product.Name} ({report.Product.Barcode}), vui lòng thẩm định lại.",
+                "Consignment",
+                "/shop/incidents",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(report));
     }
 
@@ -290,8 +340,36 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
             }
         }
 
+        var pendingNotices = new List<Notification>();
+        if (report.Product.ConsignmentContract?.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            var payoutHint = linkedPayout is not null ? $" (đưa vào lệnh chi {linkedPayout.PayoutNumber})" : string.Empty;
+            pendingNotices.Add(NotificationHelper.Create(
+                customerId,
+                "Đã duyệt bồi thường sự cố sản phẩm",
+                $"Sự cố sản phẩm {report.Product.Name} ({report.Product.Barcode}) đã được duyệt bồi thường {request.CompensationAmount:N0} đ{payoutHint}.",
+                "Payment",
+                "/my-consignments",
+                now,
+                actor));
+        }
+        if (report.CreatedByEmployeeId != actor &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, report.CreatedByEmployeeId, ct))
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                report.CreatedByEmployeeId,
+                "Biên bản sự cố đã được duyệt bồi thường",
+                $"Biên bản sự cố sản phẩm {report.Product.Name} ({report.Product.Barcode}) đã được duyệt mức bồi thường {request.CompensationAmount:N0} đ.",
+                "Consignment",
+                "/shop/incidents",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
+
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(report, payoutInfo: linkedPayout is null
             ? null
             : (linkedPayout.Id, linkedPayout.PayoutNumber, linkedPayout.Status.ToString())));
@@ -306,11 +384,27 @@ public sealed class IncidentService(AppDbContext db, TimeProvider clock)
         var report = await Details().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (report is null) return NotFound<IncidentResponse>("Không tìm thấy biên bản sự cố.");
         if (report.Status != IncidentStatus.Pending) return Conflict<IncidentResponse>("Biên bản không còn chờ duyệt.");
+        var now = clock.GetUtcNow();
         report.Status = IncidentStatus.NeedsRecheck;
         report.ReviewNote = request.Reason.Trim();
-        report.UpdatedAt = clock.GetUtcNow();
+        report.UpdatedAt = now;
+        var pendingNotices = new List<Notification>();
+        if (report.CreatedByEmployeeId != actor &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, report.CreatedByEmployeeId, ct))
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                report.CreatedByEmployeeId,
+                "Cần bổ sung biên bản sự cố",
+                $"Quản lý yêu cầu bổ sung thông tin cho biên bản sự cố sản phẩm {report.Product.Name} ({report.Product.Barcode}). Lý do: {report.ReviewNote}.",
+                "Consignment",
+                "/shop/incidents",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         return Result.Success(Map(report));
     }
 

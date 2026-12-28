@@ -139,6 +139,8 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
                 RecipientAccountId = reviewer,
                 SenderAccountId = actor,
                 Type = NotificationType.System,
+                Category = "Buyout",
+                Link = "/shop/buyouts",
                 Title = "Phiếu mua đứt chờ duyệt",
                 Content = $"Phiếu {buyout.BuyoutNumber} đang chờ xét duyệt.",
                 SentAt = now,
@@ -198,6 +200,8 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
             RecipientAccountId = b.CreatedByEmployeeId,
             SenderAccountId = actor,
             Type = NotificationType.System,
+            Category = "Buyout",
+            Link = "/shop/buyouts",
             Title = request.Approve ? "Phiếu mua đứt đã được duyệt" : "Phiếu mua đứt bị từ chối",
             Content = request.Approve ? $"Phiếu {b.BuyoutNumber} đã được duyệt và có thể ghi nhận chi tiền." : $"Phiếu {b.BuyoutNumber} đã bị từ chối. Xem chi tiết để biết lý do.",
             SentAt = now,
@@ -213,6 +217,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
     private async Task DispatchNotificationAsync(Notification notification, CancellationToken ct)
     {
         if (fcmService is null) return;
+        var targetLink = !string.IsNullOrWhiteSpace(notification.Link) ? notification.Link : "/shop/buyouts";
         try
         {
             await fcmService.SendPushToUserAsync(notification.RecipientAccountId, notification.Title, notification.Content,
@@ -220,8 +225,10 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
                 {
                     ["notificationId"] = notification.Id.ToString(),
                     ["type"] = notification.Type.ToString(),
+                    ["category"] = notification.Category ?? "Buyout",
                     ["recipientAccountId"] = notification.RecipientAccountId.ToString(),
-                    ["url"] = "/shop/buyouts"
+                    ["link"] = targetLink,
+                    ["url"] = targetLink
                 }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -251,6 +258,19 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
         db.Products.Add(product);
         db.ProductStatusHistories.Add(new ProductStatusHistory { ProductId = product.Id, PreviousStatus = ProductStatus.PendingProcessing, NewStatus = ProductStatus.OnSale, ChangedByAccountId = actor, OccurredAt = now, Reason = "Customer agreed and buyout payment confirmed" });
         db.FinancialTransactions.Add(new FinancialTransaction { BuyoutId = b.Id, CustomerId = b.CustomerId, Type = FinancialTransactionType.Expense, Amount = b.TotalPurchasePrice, PaymentMethod = request.PaymentMethod == "Cash" ? PaymentMethod.Cash : PaymentMethod.BankTransfer, BankTransactionReference = request.BankTransactionReference?.Trim(), Status = FinancialTransactionStatus.Success, OccurredAt = now, PerformedByEmployeeId = actor });
+        Notification? paidNotice = null;
+        if (b.CustomerId != Guid.Empty)
+        {
+            paidNotice = NotificationHelper.Create(
+                b.CustomerId,
+                "Hoàn tất thanh toán thu mua đứt",
+                $"Phiếu mua đứt {b.BuyoutNumber} cho sản phẩm {item.Inspection.Name} đã được thanh toán {b.TotalPurchasePrice:N0} đ thành công.",
+                "Buyout",
+                "/my-consignments",
+                now,
+                actor);
+            db.Notifications.Add(paidNotice);
+        }
         for (var attempt = 0; ; attempt++)
         {
             product.Barcode = await ProductBarcodeGenerator.GenerateAsync(db, ProductBarcodeGenerator.BuyoutPrefix, now, ct);
@@ -262,6 +282,7 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
             catch (DbUpdateConcurrencyException) { return Conflict<BuyoutResponse>("Phiếu đã thay đổi. Vui lòng tải lại."); }
             catch (DbUpdateException ex) when (attempt < 3 && ProductBarcodeGenerator.IsBarcodeUniqueViolation(ex)) { }
         }
+        if (paidNotice is not null) await DispatchNotificationAsync(paidNotice, ct);
         return Result.Success(Map(b, item, product));
     }
 

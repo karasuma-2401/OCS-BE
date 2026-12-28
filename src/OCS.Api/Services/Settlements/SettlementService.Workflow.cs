@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
@@ -64,8 +65,24 @@ public sealed partial class SettlementService
             }).ToList()
         };
         db.Payouts.Add(payout);
+        var pendingNotices = new List<Notification>();
+        var approvers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+        foreach (var approverId in approvers)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                approverId,
+                "Lệnh quyết toán chờ duyệt",
+                $"Lệnh chi {payout.PayoutNumber} ({payout.TotalAmount:N0} đ) của hợp đồng {contract.ContractNumber} đang chờ duyệt.",
+                "Payment",
+                "/shop/settlement",
+                now,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         if (!await PersistAsync(tx, ct))
             return Conflict<PayoutDto>("Dữ liệu quyết toán đã thay đổi. Vui lòng tải lại trước khi tạo lệnh chi.");
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
         var result = await PayoutDetailAsync(payout.Id, ct);
         return result;
     }
@@ -78,12 +95,42 @@ public sealed partial class SettlementService
         if (string.IsNullOrWhiteSpace(payout.BankCode) || string.IsNullOrWhiteSpace(payout.BankAccountNumber) ||
             string.IsNullOrWhiteSpace(payout.BankAccountHolder))
             return Conflict<PayoutDto>("Cần nhập đủ thông tin tài khoản nhận trước khi duyệt lệnh chi.");
+        var approvedAt = clock.GetUtcNow();
         payout.Status = PayoutStatus.Approved;
         payout.ApprovedByEmployeeId = actor;
-        payout.ApprovedAt = clock.GetUtcNow();
-        payout.UpdatedAt = payout.ApprovedAt;
-        await MarkLinkedIncidentsCompensatedAsync([payout], payout.ApprovedAt.Value, ct);
-        return await SavePayoutAsync(payout, ct);
+        payout.ApprovedAt = approvedAt;
+        payout.UpdatedAt = approvedAt;
+        await MarkLinkedIncidentsCompensatedAsync([payout], approvedAt, ct);
+        var pendingNotices = new List<Notification>();
+        if (payout.CreatedByEmployeeId is Guid creatorId &&
+            creatorId != actor &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, creatorId, ct))
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                creatorId,
+                "Lệnh quyết toán đã được duyệt",
+                $"Lệnh chi {payout.PayoutNumber} ({payout.TotalAmount:N0} đ) đã được duyệt và sẵn sàng chuyển khoản giải ngân.",
+                "Payment",
+                "/shop/settlement",
+                approvedAt,
+                actor));
+        }
+        if (payout.ConsignmentContract.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                customerId,
+                "Lệnh quyết toán ký gửi đã được duyệt",
+                $"Lệnh chi {payout.PayoutNumber} ({payout.TotalAmount:N0} đ) cho hợp đồng {payout.ConsignmentContract.ContractNumber} đã được duyệt và đang chờ cửa hàng chuyển khoản.",
+                "Payment",
+                "/my-consignments",
+                approvedAt,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
+        var saved = await SavePayoutAsync(payout, ct);
+        if (saved.IsSuccess && pendingNotices.Count > 0)
+            await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
+        return saved;
     }
 
     public async Task<Result<PayoutDto>> UpdatePaymentAsync(Guid id, Guid actor, UpdatePayoutPaymentRequest request, CancellationToken ct)
@@ -169,13 +216,32 @@ public sealed partial class SettlementService
         var payout = await Payouts().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (payout is null) return Missing<PayoutDto>();
         if (payout.Status != PayoutStatus.Pending) return Conflict<PayoutDto>("Chỉ có thể từ chối lệnh chi đang chờ duyệt.");
+        var rejectedAt = clock.GetUtcNow();
         payout.Status = PayoutStatus.Rejected;
         payout.RejectedByEmployeeId = actor;
-        payout.RejectedAt = clock.GetUtcNow();
+        payout.RejectedAt = rejectedAt;
         payout.RejectionReason = request.Reason.Trim();
-        payout.UpdatedAt = payout.RejectedAt;
+        payout.UpdatedAt = rejectedAt;
         foreach (var line in payout.Details) line.IsReleased = true;
-        return await SavePayoutAsync(payout, ct);
+        var pendingNotices = new List<Notification>();
+        if (payout.CreatedByEmployeeId is Guid creatorId &&
+            creatorId != actor &&
+            await NotificationHelper.IsActiveInternalAccountAsync(db, creatorId, ct))
+        {
+            pendingNotices.Add(NotificationHelper.Create(
+                creatorId,
+                "Lệnh quyết toán bị từ chối",
+                $"Lệnh chi {payout.PayoutNumber} của hợp đồng {payout.ConsignmentContract.ContractNumber} đã bị từ chối. Lý do: {payout.RejectionReason}.",
+                "Payment",
+                "/shop/settlement",
+                rejectedAt,
+                actor));
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
+        var saved = await SavePayoutAsync(payout, ct);
+        if (saved.IsSuccess && pendingNotices.Count > 0)
+            await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
+        return saved;
     }
 
     public async Task<Result<PayoutDto>> RecordTransferAsync(Guid id, Guid actor, RecordPayoutTransferRequest request, CancellationToken ct)
@@ -278,10 +344,27 @@ public sealed partial class SettlementService
 
         if (payouts.Count == 0) return 0;
 
-        foreach (var payout in payouts) Complete(payout, now, customerConfirmed: false);
+        var pendingNotices = new List<Notification>();
+        foreach (var payout in payouts)
+        {
+            Complete(payout, now, customerConfirmed: false);
+            if (payout.ConsignmentContract.CustomerId is Guid customerId && customerId != Guid.Empty)
+            {
+                pendingNotices.Add(NotificationHelper.Create(
+                    customerId,
+                    "Lệnh quyết toán đã tự động hoàn tất",
+                    $"Lệnh chi {payout.PayoutNumber} ({payout.TotalAmount:N0} đ) đã tự động xác nhận hoàn tất do hết thời hạn phản hồi.",
+                    "Payment",
+                    "/my-consignments",
+                    now));
+            }
+        }
+        if (pendingNotices.Count > 0) db.Notifications.AddRange(pendingNotices);
         await CompleteLinkedIncidentsAndContractsAsync(payouts, ct);
 
-        return await PersistAsync(tx, ct) ? payouts.Count : 0;
+        if (!await PersistAsync(tx, ct)) return 0;
+        if (pendingNotices.Count > 0) await NotificationHelper.DispatchAllAsync(notifications, pendingNotices, ct);
+        return payouts.Count;
     }
 
     private async Task<TimeSpan> GetAutoConfirmWindowAsync(CancellationToken ct)

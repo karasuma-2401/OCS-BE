@@ -8,6 +8,7 @@ using OCS.Api.Configuration;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Entities;
+using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Products;
 
 namespace OCS.Api.Services;
@@ -15,7 +16,8 @@ namespace OCS.Api.Services;
 public sealed partial class InventoryService(
     AppDbContext db,
     IOptions<R2Options>? r2Options = null,
-    IHttpContextAccessor? httpContextAccessor = null)
+    IHttpContextAccessor? httpContextAccessor = null,
+    INotificationService? notifications = null)
 {
     private const int MaxProductImages = 10;
     private readonly R2Options? _r2Options = r2Options?.Value;
@@ -165,7 +167,26 @@ public sealed partial class InventoryService(
         }
         var previous = product.ApprovalStatus.ToString();
         product.ApprovalStatus = ProductApprovalStatus.Approved;
-        return await SaveAsync(product, actor, "Approval", previous, product.ApprovalStatus.ToString(), reason, ct);
+        Notification? reviewNotice = null;
+        if (product.SourceType == ProductSourceType.Consignment &&
+            product.ConsignmentContract?.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            reviewNotice = NotificationHelper.Create(
+                customerId,
+                "Sản phẩm ký gửi đã được duyệt",
+                $"Sản phẩm {product.Name} ({product.Barcode}) thuộc hợp đồng {product.ConsignmentContract.ContractNumber} đã được kiểm duyệt và sẵn sàng đưa lên bán.",
+                "Consignment",
+                "/my-consignments",
+                DateTimeOffset.UtcNow,
+                actor);
+            db.Notifications.Add(reviewNotice);
+        }
+        var reviewResult = await SaveAsync(product, actor, "Approval", previous, product.ApprovalStatus.ToString(), reason, ct);
+        if (reviewResult.IsSuccess && reviewNotice is not null)
+        {
+            await NotificationHelper.DispatchAllAsync(notifications, [reviewNotice], ct);
+        }
+        return reviewResult;
     }
 
     public async Task<Result<InventoryProductDto>> ResubmitAsync(Guid id, Guid actor, InventoryVersionRequest request, CancellationToken ct)
@@ -194,7 +215,26 @@ public sealed partial class InventoryService(
             NewStatus = ProductStatus.OnSale,
             ChangedByAccountId = actor
         });
-        return await SaveAsync(product, actor, "Status", "PendingProcessing", "OnSale", null, ct);
+        Notification? offerNotice = null;
+        if (product.SourceType == ProductSourceType.Consignment &&
+            product.ConsignmentContract?.CustomerId is Guid customerId && customerId != Guid.Empty)
+        {
+            offerNotice = NotificationHelper.Create(
+                customerId,
+                "Sản phẩm ký gửi đã lên kệ bán",
+                $"Sản phẩm {product.Name} ({product.Barcode}) thuộc hợp đồng {product.ConsignmentContract.ContractNumber} đã được đưa lên bán với giá niêm yết {product.ListedPrice:N0} đ.",
+                "Consignment",
+                "/my-consignments",
+                DateTimeOffset.UtcNow,
+                actor);
+            db.Notifications.Add(offerNotice);
+        }
+        var offerResult = await SaveAsync(product, actor, "Status", "PendingProcessing", "OnSale", null, ct);
+        if (offerResult.IsSuccess && offerNotice is not null)
+        {
+            await NotificationHelper.DispatchAllAsync(notifications, [offerNotice], ct);
+        }
+        return offerResult;
     }
 
     public async Task<Result<InventoryProductDto>> ChangeLocationAsync(Guid id, Guid actor, InventoryLocationRequest request, CancellationToken ct)
@@ -282,6 +322,7 @@ public sealed partial class InventoryService(
         var ids = request.Items.Select(x => x.Id).Distinct().ToArray();
         var products = (await Products().Where(x => ids.Contains(x.Id)).ToListAsync(ct)).ToDictionary(x => x.Id);
         var failures = new List<BulkInventoryFailureDto>();
+        var offeredConsignments = new List<Product>();
         var succeeded = 0;
 
         foreach (var item in request.Items)
@@ -318,7 +359,36 @@ public sealed partial class InventoryService(
                 PreviousValue = "PendingProcessing",
                 NewValue = "OnSale"
             });
+            if (product.SourceType == ProductSourceType.Consignment &&
+                product.ConsignmentContract?.CustomerId is Guid customerId && customerId != Guid.Empty)
+            {
+                offeredConsignments.Add(product);
+            }
             succeeded++;
+        }
+
+        var pendingNotifications = new List<Notification>();
+        if (offeredConsignments.Count > 0)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var group in offeredConsignments.GroupBy(p => (
+                CustomerId: p.ConsignmentContract!.CustomerId!.Value,
+                ContractNumber: p.ConsignmentContract.ContractNumber)))
+            {
+                var groupItems = group.ToList();
+                var content = groupItems.Count == 1
+                    ? $"Sản phẩm {groupItems[0].Name} ({groupItems[0].Barcode}) thuộc hợp đồng {group.Key.ContractNumber} đã được đưa lên bán với giá niêm yết {groupItems[0].ListedPrice:N0} đ."
+                    : $"Có {groupItems.Count} sản phẩm thuộc hợp đồng {group.Key.ContractNumber} đã được đưa lên bán tại cửa hàng.";
+                pendingNotifications.Add(NotificationHelper.Create(
+                    group.Key.CustomerId,
+                    "Sản phẩm ký gửi đã lên kệ bán",
+                    content,
+                    "Consignment",
+                    "/my-consignments",
+                    now,
+                    actor));
+            }
+            db.Notifications.AddRange(pendingNotifications);
         }
 
         if (db.ChangeTracker.HasChanges())
@@ -327,6 +397,10 @@ public sealed partial class InventoryService(
             catch (DbUpdateConcurrencyException)
             {
                 return Result.Failure<BulkInventoryResultDto>(ApplicationError.Conflict("INVENTORY.CONFLICT", "Một số sản phẩm vừa thay đổi. Vui lòng tải lại."));
+            }
+            if (pendingNotifications.Count > 0)
+            {
+                await NotificationHelper.DispatchAllAsync(notifications, pendingNotifications, ct);
             }
         }
         return Result.Success(new BulkInventoryResultDto(succeeded, failures));

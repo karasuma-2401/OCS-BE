@@ -220,6 +220,7 @@ public sealed class NotificationService(
             category = explicitCategory.Trim();
         }
         else if (combined.Contains("thu mua", StringComparison.Ordinal) ||
+                 combined.Contains("mua đứt", StringComparison.Ordinal) ||
                  combined.Contains("buyout", StringComparison.Ordinal))
         {
             category = "Buyout";
@@ -227,6 +228,8 @@ public sealed class NotificationService(
         else if (combined.Contains("thanh toán", StringComparison.Ordinal) ||
                  combined.Contains("giải ngân", StringComparison.Ordinal) ||
                  combined.Contains("quyết toán", StringComparison.Ordinal) ||
+                 combined.Contains("lệnh chi", StringComparison.Ordinal) ||
+                 combined.Contains("khiếu nại", StringComparison.Ordinal) ||
                  combined.Contains("hóa đơn", StringComparison.Ordinal) ||
                  combined.Contains("vietqr", StringComparison.Ordinal))
         {
@@ -241,7 +244,13 @@ public sealed class NotificationService(
         }
         else if (combined.Contains("ký gửi", StringComparison.Ordinal) ||
                  combined.Contains("hợp đồng", StringComparison.Ordinal) ||
-                 combined.Contains("tiếp nhận", StringComparison.Ordinal))
+                 combined.Contains("tiếp nhận", StringComparison.Ordinal) ||
+                 combined.Contains("rút sớm", StringComparison.Ordinal) ||
+                 combined.Contains("rút hàng sớm", StringComparison.Ordinal) ||
+                 combined.Contains("sự cố", StringComparison.Ordinal) ||
+                 combined.Contains("bồi thường", StringComparison.Ordinal) ||
+                 combined.Contains("hết hạn", StringComparison.Ordinal) ||
+                 combined.Contains("quyên góp", StringComparison.Ordinal))
         {
             category = "Consignment";
         }

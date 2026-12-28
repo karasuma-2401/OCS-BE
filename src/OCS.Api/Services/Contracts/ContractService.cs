@@ -13,7 +13,9 @@ using System.Text.RegularExpressions;
 
 namespace OCS.Api.Services;
 
-public sealed partial class ContractService(AppDbContext db) : IContractService
+public sealed partial class ContractService(
+    AppDbContext db,
+    INotificationService? notifications = null) : IContractService
 {
     public async Task<Result<ContractResponse>> CreateAsync(CreateContractRequest request, Guid employeeId, CancellationToken cancellationToken)
     {
@@ -377,6 +379,19 @@ public sealed partial class ContractService(AppDbContext db) : IContractService
             EmployeeSignatureContent = employeeSignature,
             EmployeeSignatureContentType = request.EmployeeSignature?.ContentType
         });
+        Notification? contractNotice = null;
+        if (contract.CustomerId is Guid recipientCustomerId && recipientCustomerId != Guid.Empty)
+        {
+            contractNotice = NotificationHelper.Create(
+                recipientCustomerId,
+                "Hợp đồng ký gửi mới đã được lập",
+                $"Hợp đồng ký gửi {contract.ContractNumber} với {request.Products.Count} sản phẩm đã được ký xác nhận. Bạn có thể theo dõi trạng thái sản phẩm trong mục Ký gửi của tôi.",
+                "Consignment",
+                "/my-consignments",
+                DateTimeOffset.UtcNow,
+                employeeId);
+            db.Notifications.Add(contractNotice);
+        }
         try { await db.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_ConsignmentContracts_ContractNumber" })
         {
@@ -391,6 +406,10 @@ public sealed partial class ContractService(AppDbContext db) : IContractService
             return Result.Failure<PreparedContract>(ApplicationError.Conflict("CONTRACT.DUPLICATE_DATA", "Mã sản phẩm hoặc thông tin hồ sơ đã tồn tại. Vui lòng kiểm tra lại."));
         }
         if (draftTransaction is not null) await draftTransaction.CommitAsync(cancellationToken);
+        if (contractNotice is not null)
+        {
+            await NotificationHelper.DispatchAllAsync(notifications, [contractNotice], cancellationToken);
+        }
         return Result.Success(new PreparedContract(Map(contract), pdf, word, terms));
     }
 

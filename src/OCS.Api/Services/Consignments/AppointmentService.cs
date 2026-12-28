@@ -151,6 +151,7 @@ public sealed class AppointmentService(
                 Title = "Đặt lịch hẹn ký gửi thành công",
                 Content = $"Lịch hẹn ký gửi mã {created.TrackingNumber} đã được xác nhận vào ngày {created.AppointmentDate:dd/MM/yyyy} khung giờ {slot.StartTime:HH\\:mm} - {slot.EndTime:HH\\:mm}. Số lượng dự kiến: {created.EstimatedItemCount} món.",
                 Type = NotificationType.System,
+                Category = "Appointment",
                 Link = "/appointments"
             }, cancellationToken);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -257,6 +258,7 @@ public sealed class AppointmentService(
             Title = "Hủy lịch hẹn thành công",
             Content = $"Lịch hẹn ký gửi mã {appointment.TrackingNumber} ngày {appointment.AppointmentDate:dd/MM/yyyy} đã được hủy theo yêu cầu.",
             Type = NotificationType.System,
+            Category = "Appointment",
             Link = "/appointments"
         }, cancellationToken);
 
@@ -373,6 +375,7 @@ public sealed class AppointmentService(
                 Title = notificationTitle,
                 Content = statusMessage,
                 Type = NotificationType.System,
+                Category = "Appointment",
                 Link = "/appointments"
             }, cancellationToken);
         }
@@ -502,6 +505,7 @@ public sealed class AppointmentService(
                         Title = title,
                         Content = content,
                         Type = NotificationType.System,
+                        Category = "Appointment",
                         Link = "/shop/consignment"
                     }, cancellationToken);
                 }
