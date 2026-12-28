@@ -31,6 +31,5 @@ public enum IncidentStatus
 public enum NotificationType
 {
     System = 0,
-    Manual = 1,
-    Promotion = 2
+    Manual = 1
 }

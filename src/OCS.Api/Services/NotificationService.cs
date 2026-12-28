@@ -219,13 +219,6 @@ public sealed class NotificationService(
         {
             category = explicitCategory.Trim();
         }
-        else if (n.Type == Consts.NotificationType.Promotion ||
-                 combined.Contains("ưu đãi", StringComparison.Ordinal) ||
-                 combined.Contains("khuyến mãi", StringComparison.Ordinal) ||
-                 combined.Contains("voucher", StringComparison.Ordinal))
-        {
-            category = "Promotion";
-        }
         else if (combined.Contains("thu mua", StringComparison.Ordinal) ||
                  combined.Contains("buyout", StringComparison.Ordinal))
         {
@@ -270,7 +263,6 @@ public sealed class NotificationService(
                 "Consignment" => isStaffTargeted ? "/shop/consignment" : "/my-consignments",
                 "Buyout" => isStaffTargeted ? "/shop/buyouts" : "/my-consignments",
                 "Payment" => isStaffTargeted ? "/shop/settlement" : "/my-payouts",
-                "Promotion" => "/catalog",
                 _ => null
             };
         }

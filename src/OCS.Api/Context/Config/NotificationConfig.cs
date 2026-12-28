@@ -11,7 +11,7 @@ public sealed class NotificationConfig : IEntityTypeConfiguration<Notification>
         builder.ToTable("Notifications", table =>
             table.HasCheckConstraint(
                 "CK_Notifications_Type",
-                "\"Type\" IN ('System', 'Manual', 'Promotion')"));
+                "\"Type\" IN ('System', 'Manual')"));
 
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).ValueGeneratedNever();

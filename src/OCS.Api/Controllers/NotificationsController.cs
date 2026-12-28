@@ -137,11 +137,6 @@ public sealed class NotificationsController(
                 "Khoản thanh toán 850.000đ cho hợp đồng #CN-2026 đã được chuyển khoản qua VietQR.",
                 NotificationType.System,
                 "Payment"),
-            "Promotion" => (
-                "Ưu đãi ký gửi cuối tuần tại OCS",
-                "Giảm 5% phí hoa hồng ký gửi cho các sản phẩm Local Brand & Luxury trong tuần này.",
-                NotificationType.Promotion,
-                "Promotion"),
             _ => (
                 "Kiểm tra thông báo OCS",
                 "Thông báo thử nghiệm từ hệ thống Notification Design System của OCS.",

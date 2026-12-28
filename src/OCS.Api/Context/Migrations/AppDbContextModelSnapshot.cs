@@ -1721,7 +1721,7 @@ namespace OCS.Api.Context.Migrations
 
                     b.ToTable("Notifications", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Notifications_Type", "\"Type\" IN ('System', 'Manual', 'Promotion')");
+                            t.HasCheckConstraint("CK_Notifications_Type", "\"Type\" IN ('System', 'Manual')");
                         });
                 });
 
