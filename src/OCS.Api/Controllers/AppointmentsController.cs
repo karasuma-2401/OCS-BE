@@ -73,8 +73,7 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var currentUserId = GetCurrentUserId();
-        var isStaff = (User.IsInRole("Staff") || User.IsInRole("Manager") || User.IsInRole("Admin"))
-            && (await authorizationService.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffRead)).Succeeded;
+        var isStaff = (await authorizationService.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffRead)).Succeeded;
         if (!isStaff && !(await authorizationService.AuthorizeAsync(User, PermissionCatalog.AppointmentsOwnRead)).Succeeded)
             return Forbid();
 
@@ -107,7 +106,6 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     /// Nhân viên xem danh sách lịch hẹn (lọc theo ngày, khung giờ, trạng thái, tìm kiếm thông tin khách).
     /// </summary>
     [HttpGet]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.AppointmentsStaffRead)]
     public async Task<IActionResult> GetAppointments(
         [FromQuery] DateOnly? date,
@@ -125,7 +123,6 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     /// Nhân viên cập nhật trạng thái lịch hẹn: xác nhận khách đến (CheckedIn), vắng mặt (NoShow) hoặc hủy (Cancelled).
     /// </summary>
     [HttpPatch("{id:guid}/status")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.AppointmentsStaffUpdate)]
     public async Task<IActionResult> UpdateStatus(
         Guid id,
@@ -141,7 +138,6 @@ public sealed class AppointmentsController(IAppointmentService appointmentServic
     /// Bắt đầu tiếp nhận từ một lịch hẹn hợp lệ (Chuyển sang quy trình tiếp nhận & kiểm định).
     /// </summary>
     [HttpPost("{id:guid}/start-reception")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.AppointmentsStaffReception)]
     public async Task<IActionResult> StartReception(
         Guid id,

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
@@ -7,8 +8,11 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OCS.Api.Authorization;
+using OCS.Api.Interfaces.Repositories;
 
 namespace OCS.Api.IntegrationTests;
 
@@ -117,14 +121,29 @@ public sealed class AccountsEndpointAuthorizationTests
                     ["Redis:ConnectionString"] = "",
                     ["R2:ServiceUrl"] = ""
                 }));
-            builder.ConfigureTestServices(services => services.AddAuthentication(options =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IAuthRepository>();
+                services.AddScoped<IAuthRepository>(_ => CustomerRepository.Create());
+                services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = "TestCustomer";
                     options.DefaultChallengeScheme = "TestCustomer";
                     options.DefaultForbidScheme = "TestCustomer";
-                })
-                .AddScheme<AuthenticationSchemeOptions, CustomerAuthenticationHandler>("TestCustomer", _ => { }));
+                }).AddScheme<AuthenticationSchemeOptions, CustomerAuthenticationHandler>("TestCustomer", _ => { });
+            });
         });
+
+    /// <summary>Tài khoản khách chỉ có các quyền mặc định của khách hàng.</summary>
+    public class CustomerRepository : DispatchProxy
+    {
+        public static IAuthRepository Create() => Create<IAuthRepository, CustomerRepository>();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == nameof(IAuthRepository.GetEffectivePermissionsAsync)
+                ? Task.FromResult(PermissionCatalog.DefaultsFor("Customer").ToList())
+                : throw new NotSupportedException(targetMethod?.Name);
+    }
 
     private sealed class CustomerAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,

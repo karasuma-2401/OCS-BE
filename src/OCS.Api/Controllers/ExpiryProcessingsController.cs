@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/expiry-processings")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ExpiryProcessingsController(ExpiryProcessingService processing) : ControllerBase
 {
@@ -45,7 +45,6 @@ public sealed class ExpiryProcessingsController(ExpiryProcessingService processi
         Actor() is Guid actor ? (await processing.ConfirmDonationAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("{id:guid}/mark-unclaimed")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.ExpiryMarkUnclaimed)]
     public async Task<IActionResult> MarkUnclaimed(Guid id, MarkUnclaimedRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await processing.MarkUnclaimedAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();

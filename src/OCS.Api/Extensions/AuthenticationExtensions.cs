@@ -147,6 +147,8 @@ public static class AuthenticationExtensions
         services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
+            options.AddPolicy(AuthorizationPolicies.ShopAccess, policy =>
+                policy.RequireAuthenticatedUser().AddRequirements(new ShopAccessRequirement()));
             foreach (var permission in PermissionCatalog.All)
             {
                 options.AddPolicy(permission.Code, policy =>

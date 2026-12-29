@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
@@ -54,7 +55,7 @@ public sealed class BarcodeTests
         Assert.NotEqual(Guid.Empty, saved.Data!.Version);
         Assert.Equal("BARCODE_TEMPLATE.CHANGED", (await service.UpdateAsync(initial, default)).Error!.Code);
         var controller = typeof(BarcodeLabelTemplateController);
-        Assert.Equal("Admin,Manager", controller.GetMethod(nameof(BarcodeLabelTemplateController.Update))!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
+        Assert.Equal(PermissionCatalog.LabelTemplateUpdate, controller.GetMethod(nameof(BarcodeLabelTemplateController.Update))!.GetCustomAttribute<AuthorizeAttribute>()!.Policy);
     }
 
     [PostgresFact]

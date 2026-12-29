@@ -69,7 +69,7 @@ public sealed partial class SettlementService
         await CompleteLinkedIncidentsAndContractsAsync([payout], ct);
         var pendingNotices = new List<Notification>();
         var recipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
-            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, requireManagerOrAdmin: true, cancellationToken: ct);
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, cancellationToken: ct);
         if (payout.CreatedByEmployeeId is Guid creatorId &&
             creatorId != customerId &&
             !recipients.Contains(creatorId) &&
@@ -135,7 +135,7 @@ public sealed partial class SettlementService
 
         var pendingNotices = new List<Notification>();
         var recipients = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
-            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, requireManagerOrAdmin: true, cancellationToken: ct);
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: customerId, cancellationToken: ct);
         if (payout.CreatedByEmployeeId is Guid creatorId &&
             creatorId != customerId &&
             !recipients.Contains(creatorId) &&

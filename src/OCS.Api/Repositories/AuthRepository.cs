@@ -28,7 +28,6 @@ public sealed class AuthRepository(AppDbContext dbContext) : IAuthRepository
 
         if (staffOnly)
             query = query.Where(a => a.AccountType == AccountType.Internal
-                && a.AccountRoles.Any(ar => ar.RoleId == Role.StaffRoleId)
                 && !a.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId || ar.RoleId == Role.ManagerRoleId));
 
         if (roleId.HasValue)
@@ -236,6 +235,13 @@ public sealed class AuthRepository(AppDbContext dbContext) : IAuthRepository
             .Distinct()
             .OrderBy(code => code)
             .ToListAsync(cancellationToken);
+
+    public Task<List<Role>> GetRolesAsync(CancellationToken cancellationToken = default) =>
+        dbContext.Roles.AsNoTracking().OrderBy(role => role.Name).ToListAsync(cancellationToken);
+
+    public Task<List<string>> GetRolePermissionCodesAsync(IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default) =>
+        dbContext.RolePermissions.Where(item => roleIds.Contains(item.RoleId))
+            .Select(item => item.Permission.Code).Distinct().ToListAsync(cancellationToken);
 
     public void AddSession(AuthSession session)
     {

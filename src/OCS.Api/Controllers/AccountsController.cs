@@ -12,11 +12,10 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,Manager")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 public sealed class AccountsController(IAccountManagementService accountManagementService) : ControllerBase
 {
     [HttpPost("{id:guid}/reset-password")]
-    [Authorize(Roles = "Admin")]
     [Authorize(Policy = PermissionCatalog.AccountsResetPassword)]
     public async Task<IActionResult> ResetPassword(Guid id, [FromBody] ResetAccountPasswordRequest request,
         CancellationToken cancellationToken)
@@ -30,7 +29,6 @@ public sealed class AccountsController(IAccountManagementService accountManageme
     }
 
     [HttpGet("history")]
-    [Authorize(Roles = "Admin")]
     [Authorize(Policy = PermissionCatalog.AccountsHistory)]
     public async Task<IActionResult> GetHistory([FromQuery] PagedRequest paging,
         [FromQuery] Guid? accountId, CancellationToken cancellationToken)
@@ -44,7 +42,6 @@ public sealed class AccountsController(IAccountManagementService accountManageme
     }
 
     [HttpPut("{id:guid}")]
-    [Authorize(Roles = "Admin")]
     [Authorize(Policy = PermissionCatalog.AccountsUpdate)]
     public async Task<IActionResult> UpdateAccountInfo(Guid id, [FromBody] UpdateAccountInfoRequest request,
         CancellationToken cancellationToken)
@@ -58,7 +55,6 @@ public sealed class AccountsController(IAccountManagementService accountManageme
     }
 
     [HttpPost("internal")]
-    [Authorize(Roles = "Admin")]
     [Authorize(Policy = PermissionCatalog.AccountsCreate)]
     public async Task<IActionResult> CreateInternal([FromBody] CreateInternalAccountRequest request,
         CancellationToken cancellationToken)
@@ -112,7 +108,6 @@ public sealed class AccountsController(IAccountManagementService accountManageme
     }
 
     [HttpPut("{id:guid}/roles")]
-    [Authorize(Roles = "Admin")]
     [Authorize(Policy = PermissionCatalog.AccountsRoles)]
     public async Task<IActionResult> UpdateRoles(
         Guid id,

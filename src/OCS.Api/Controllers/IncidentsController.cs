@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/incidents")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class IncidentsController(IncidentService incidents) : ControllerBase
 {
@@ -45,13 +45,11 @@ public sealed class IncidentsController(IncidentService incidents) : ControllerB
         Actor() is Guid actor ? (await incidents.ResubmitAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("{id:guid}/approve")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.IncidentsReview)]
     public async Task<IActionResult> Approve(Guid id, ApproveIncidentRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await incidents.ApproveAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("{id:guid}/request-recheck")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.IncidentsReview)]
     public async Task<IActionResult> RequestRecheck(Guid id, RequestIncidentRecheckRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await incidents.RequestRecheckAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();

@@ -15,6 +15,11 @@ public static class SystemParameterKeys
     public const string ConsignmentExpiryHandling = "consignment.default_expiry_handling";
     public const string DefaultConsignmentExpiryHandling = "Return";
 
+    public const string AppointmentSlotMaxCustomers = "appointment.default_slot_max_customers";
+    public const int DefaultAppointmentSlotMaxCustomers = 5;
+    public const int MinAppointmentSlotMaxCustomers = 1;
+    public const int MaxAppointmentSlotMaxCustomers = 200;
+
     public const string CommissionTierRates = "commission.tier_rates";
 
     public const string EarlyWithdrawalFeeRate = "early_withdrawal.default_fee_rate";

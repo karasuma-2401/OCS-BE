@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/pos/payments/vietqr")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [Authorize(Policy = PermissionCatalog.ScreenPos)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PosPaymentsController(IVietQrPaymentService vietQrPaymentService) : ControllerBase

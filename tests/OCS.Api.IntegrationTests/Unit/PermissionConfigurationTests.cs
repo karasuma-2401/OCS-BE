@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using OCS.Api.Authorization;
 using OCS.Api.Controllers;
@@ -24,29 +25,27 @@ public sealed class PermissionConfigurationTests
     }
 
     [Fact]
-    public void AdminRightsAreReservedAndStaffCannotGainAccountManagement()
+    public void CoreAdminRightsAlwaysApplyToAdminAndToNobodyElse()
     {
-        Assert.Equal(17, PermissionCatalog.RequiredAdminCodes.Count);
+        Assert.Equal(16, PermissionCatalog.RequiredAdminCodes.Count);
+        Assert.Equal(PermissionCatalog.RequiredAdminCodes.Order(), PermissionCatalog.Effective([], isAdmin: true).Order());
+        Assert.Equal([PermissionCatalog.ScreenPos], PermissionCatalog.Effective([PermissionCatalog.ScreenPos], isAdmin: false));
         Assert.Contains(PermissionCatalog.ScreenPos, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.ScreenAccounts, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.AccountsRead, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.ScreenPos, PermissionCatalog.DefaultsFor("Staff"));
-        Assert.All(PermissionCatalog.RequiredAdminCodes, code => Assert.True(PermissionCatalog.CanAssign("Admin", code)));
-        Assert.False(PermissionCatalog.CanAssign("Admin", PermissionCatalog.AppointmentsCreate));
-        Assert.False(PermissionCatalog.CanAssign("Manager", PermissionCatalog.ManagePermissions));
-        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.ScreenAccounts));
-        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.AccountsRoles));
-        Assert.False(PermissionCatalog.CanAssign("Customer", PermissionCatalog.ScreenPos));
-        Assert.True(PermissionCatalog.CanAssign("Customer", PermissionCatalog.AppointmentsCreate));
+        Assert.DoesNotContain(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Manager"));
+        Assert.DoesNotContain(PermissionCatalog.ManagePermissions, PermissionCatalog.DefaultsFor("Manager"));
     }
 
     [Fact]
-    public void SeededRolePermissionsAreWithinEachRolesAssignmentBoundary()
+    public void SeededRolePermissionsAreKnownAndUnique()
     {
-        foreach (var (roleCode, codes) in PermissionCatalog.DefaultRolePermissions)
+        foreach (var (_, codes) in PermissionCatalog.DefaultRolePermissions)
         {
             Assert.NotEmpty(codes);
-            Assert.All(codes, code => Assert.True(PermissionCatalog.CanAssign(roleCode, code)));
+            Assert.All(codes, code => Assert.Contains(code, PermissionCatalog.KnownCodes));
+            Assert.Equal(codes.Count, codes.Distinct().Count());
         }
 
         Assert.Contains(PermissionCatalog.ScreenPos, PermissionCatalog.DefaultsFor("Manager"));
@@ -54,6 +53,27 @@ public sealed class PermissionConfigurationTests
         Assert.Contains(PermissionCatalog.AccountsRead, PermissionCatalog.DefaultsFor("Manager"));
         Assert.DoesNotContain(PermissionCatalog.ScreenAccounts, PermissionCatalog.DefaultsFor("Staff"));
     }
+
+    [Fact]
+    public void EndpointsAreOpenedByPermissionsAndOnlyCustomerSelfServiceNamesARole()
+    {
+        var roleLocks = typeof(AccountsController).Assembly.GetTypes()
+            .Where(type => typeof(ControllerBase).IsAssignableFrom(type))
+            .SelectMany(type => type.GetCustomAttributes<AuthorizeAttribute>()
+                .Concat(type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                    .SelectMany(method => method.GetCustomAttributes<AuthorizeAttribute>())))
+            .Select(attribute => attribute.Roles).Where(roles => roles is not null).Distinct();
+
+        Assert.Equal(["Customer"], roleLocks);
+    }
+
+    [Theory]
+    [InlineData("Quản lý kho", "QuanLyKho")]
+    [InlineData("Kế toán đối soát (ca 2)", "KeToanDoiSoatCa2")]
+    [InlineData("Đội trưởng", "DoiTruong")]
+    [InlineData("  ***  ", "")]
+    public void RoleCodeIsBuiltFromTheVietnameseName(string name, string expected) =>
+        Assert.Equal(expected, RoleCode.FromName(name));
 
     [Fact]
     public void ManagedAccountActionsRequireFunctionPermissions()
@@ -68,23 +88,13 @@ public sealed class PermissionConfigurationTests
     }
 
     [Fact]
-    public void SettlementsReadEndpointsAllowStaffWithPermissionWhileManageEndpointsStayAdminAndManagerOnly()
+    public void SettlementsActionsDeclareExactlyOneSettlementPermission()
     {
-        Assert.True(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsRead));
-        Assert.True(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsCreate));
-        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.SettlementsManage));
         Assert.Contains(PermissionCatalog.SettlementsRead, PermissionCatalog.DefaultsFor("Staff"));
         Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Staff"));
         Assert.DoesNotContain(PermissionCatalog.SettlementsManage, PermissionCatalog.DefaultsFor("Staff"));
         Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Manager"));
         Assert.Contains(PermissionCatalog.SettlementsCreate, PermissionCatalog.DefaultsFor("Admin"));
-
-        var controllerRoles = typeof(SettlementsController)
-            .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
-            .Select(attribute => attribute.Roles)
-            .Where(roles => !string.IsNullOrWhiteSpace(roles))
-            .ToArray();
-        Assert.Contains("Admin,Manager,Staff", controllerRoles);
 
         var actions = typeof(SettlementsController)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
@@ -103,14 +113,6 @@ public sealed class PermissionConfigurationTests
             var isRead = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsRead);
             var isManage = attributes.Any(a => a.Policy == PermissionCatalog.SettlementsManage);
             Assert.True(isRead ^ isManage, $"Action {action.Name} should declare either SettlementsRead or SettlementsManage.");
-            if (isRead)
-            {
-                Assert.DoesNotContain(attributes, a => a.Roles == "Admin,Manager");
-            }
-            else
-            {
-                Assert.Contains(attributes, a => a.Roles == "Admin,Manager");
-            }
         }
     }
 }

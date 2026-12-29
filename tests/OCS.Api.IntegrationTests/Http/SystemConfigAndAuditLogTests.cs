@@ -120,25 +120,31 @@ public sealed class SystemConfigAndAuditLogTests
     }
 
     [Fact]
-    public async Task ContractDefaultsAreSharedWithSystemConfigAndLeaveOtherParametersAlone()
+    public async Task ContractAndSlotDefaultsAreEditedInSystemConfig()
     {
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var service = new SystemConfigService(db);
         var initial = await service.GetContractDefaultsAsync(default);
         Assert.Equal((30, "Return"), (initial.ConsignmentDurationDays, initial.ExpiryHandling));
-        Assert.False((await service.UpdateContractDefaultsAsync(new(0, "Return", initial.Version), default)).IsSuccess);
-        Assert.False((await service.UpdateContractDefaultsAsync(new(30, "Keep", initial.Version), default)).IsSuccess);
-        Assert.False((await service.UpdateContractDefaultsAsync(new(45, "Donate", "cu"), default)).IsSuccess);
 
-        var saved = (await service.UpdateContractDefaultsAsync(new(45, "Donate", initial.Version), default)).Data!;
-        Assert.Equal((45, "Donate"), (saved.ConsignmentDurationDays, saved.ExpiryHandling));
-        Assert.Equal(2, await db.SystemParameters.CountAsync());
-
-        // Lưu cấu hình hệ thống không làm mất cách xử lý khi hết hạn.
         var config = (await service.GetAsync(default)).Data!;
-        Assert.Equal(45, config.ConsignmentDurationDays);
-        var updated = await service.UpdateAsync(new UpdateSystemConfigRequest(60, config.CommissionTierRates, 12m, 48, config.Version), default);
+        Assert.Equal(5, config.AppointmentSlotMaxCustomers);
+        UpdateSystemConfigRequest Request(int days, string? expiry, int? slot, string version) =>
+            new(days, config.CommissionTierRates, 10m, 48, version, expiry, slot);
+        Assert.False((await service.UpdateAsync(Request(0, "Return", 5, config.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateAsync(Request(30, "Keep", 5, config.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateAsync(Request(30, "Return", 0, config.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateAsync(Request(30, "Return", 201, config.Version), default)).IsSuccess);
+        Assert.False((await service.UpdateAsync(Request(45, "Donate", 8, "cu"), default)).IsSuccess);
+
+        var saved = (await service.UpdateAsync(Request(45, "Donate", 8, config.Version), default)).Data!;
+        Assert.Equal((45, "Donate", 8), (saved.ConsignmentDurationDays, saved.ConsignmentExpiryHandling, saved.AppointmentSlotMaxCustomers));
+        Assert.NotEqual(config.Version, saved.Version);
+
+        // Bản giao diện cũ không gửi hai tham số mới thì giá trị đang lưu vẫn được giữ.
+        var updated = await service.UpdateAsync(new UpdateSystemConfigRequest(60, config.CommissionTierRates, 12m, 48, saved.Version), default);
         Assert.True(updated.IsSuccess);
+        Assert.Equal(8, updated.Data!.AppointmentSlotMaxCustomers);
         var after = await service.GetContractDefaultsAsync(default);
         Assert.Equal((60, "Donate"), (after.ConsignmentDurationDays, after.ExpiryHandling));
 
@@ -148,12 +154,12 @@ public sealed class SystemConfigAndAuditLogTests
     }
 
     [Theory]
-    [InlineData("Admin", 45, true, HttpStatusCode.OK)]
-    [InlineData("Manager", 45, true, HttpStatusCode.OK)]
-    [InlineData("Manager", 45, false, HttpStatusCode.Forbidden)]
-    [InlineData("Manager", 30, false, HttpStatusCode.OK)]
-    [InlineData("Staff", 30, true, HttpStatusCode.Forbidden)]
-    public async Task ContractDefaultDurationFollowsItsOwnPermission(string role, int days, bool granted, HttpStatusCode expected)
+    [InlineData("Admin", true, HttpStatusCode.OK)]
+    [InlineData("Manager", true, HttpStatusCode.OK)]
+    [InlineData("Manager", false, HttpStatusCode.Forbidden)]
+    [InlineData("Staff", false, HttpStatusCode.Forbidden)]
+    [InlineData("Staff", true, HttpStatusCode.OK)]
+    public async Task EditingParametersFollowsItsPermissionForEveryRole(string role, bool granted, HttpStatusCode expected)
     {
         // Quyền được tính từ vai trò của tài khoản trong database, không phải từ header.
         var accountId = Guid.NewGuid();
@@ -166,21 +172,30 @@ public sealed class SystemConfigAndAuditLogTests
                 new Account { Id = accountId, FullName = role, PhoneNumber = "0900000021" },
                 new AccountRole { AccountId = accountId, RoleId = await db.Roles.Where(x => x.Code == role).Select(x => x.Id).SingleAsync() });
             await db.SaveChangesAsync();
-            if (!granted)
-            {
-                db.RolePermissions.RemoveRange(db.RolePermissions.Where(x =>
-                    x.Role.Code == role && x.Permission.Code == PermissionCatalog.ContractDurationUpdate));
-                Assert.Equal(1, await db.SaveChangesAsync());
-            }
+            var roleId = await db.Roles.Where(x => x.Code == role).Select(x => x.Id).SingleAsync();
+            var permissionId = await db.Permissions.Where(x => x.Code == PermissionCatalog.SettingsUpdate).Select(x => x.Id).SingleAsync();
+            var current = await db.RolePermissions.SingleOrDefaultAsync(x => x.RoleId == roleId && x.PermissionId == permissionId);
+            if (granted && current is null) db.Add(new RolePermission { RoleId = roleId, PermissionId = permissionId });
+            if (!granted && current is not null) db.Remove(current);
+            await db.SaveChangesAsync();
         }
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Add("X-Test-Bypass-Csrf", "true");
         client.DefaultRequestHeaders.Add("X-Test-Role", role);
         client.DefaultRequestHeaders.Add("X-Test-UserId", accountId.ToString());
-        using var read = await client.GetAsync("/api/contract-defaults");
-        var version = role == "Staff" ? "" : (await read.Content.ReadFromJsonAsync<ContractDefaultsDto>())!.Version;
-        using var saved = await client.PutAsJsonAsync("/api/contract-defaults", new UpdateContractDefaultsRequest(days, "Donate", version));
+        string version;
+        CommissionTierRatesDto tiers;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var config = (await scope.ServiceProvider.GetRequiredService<SystemConfigService>().GetAsync(default)).Data!;
+            (version, tiers) = (config.Version, config.CommissionTierRates);
+        }
+        using var saved = await client.PutAsJsonAsync("/api/system-config",
+            new UpdateSystemConfigRequest(45, tiers, 10m, 48, version, "Donate", 8));
         Assert.Equal(expected, saved.StatusCode);
+        if (role != "Manager" || !granted) return;
+        Assert.Equal(new ContractDefaultsDto(45, "Donate"), await client.GetFromJsonAsync<ContractDefaultsDto>("/api/contract-defaults"));
+        Assert.Equal(8, (await client.GetFromJsonAsync<OCS.Api.Models.Appointments.TimeSlotDefaultsDto>("/api/appointment-slots/defaults"))!.MaxCustomers);
     }
 
     [Fact]
@@ -281,15 +296,13 @@ public sealed class SystemConfigAndAuditLogTests
     }
 
     [Fact]
-    public async Task SystemConfigAndAuditLogEndpointsEnforceAdminPermissions()
+    public async Task SystemConfigAndAuditLogEndpointsEnforcePermissions()
     {
         Assert.Contains(PermissionCatalog.SettingsRead, PermissionCatalog.DefaultsFor("Admin"));
         Assert.Contains(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Admin"));
         Assert.Contains(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Admin"));
-        Assert.DoesNotContain(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Manager"));
-        Assert.Contains(PermissionCatalog.ContractDurationUpdate, PermissionCatalog.DefaultsFor("Manager"));
-        Assert.True(PermissionCatalog.CanAssign("Manager", PermissionCatalog.ContractDurationUpdate));
-        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.ContractDurationUpdate));
+        Assert.Contains(PermissionCatalog.SettingsUpdate, PermissionCatalog.DefaultsFor("Manager"));
+        Assert.DoesNotContain(PermissionCatalog.SettingsRead, PermissionCatalog.DefaultsFor("Staff"));
         Assert.DoesNotContain(PermissionCatalog.AuditLogsRead, PermissionCatalog.DefaultsFor("Staff"));
 
         await using var factory = CreateFactory();
@@ -311,12 +324,12 @@ public sealed class SystemConfigAndAuditLogTests
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Add("X-Test-Bypass-Csrf", "true");
 
-        // Manager lacks settings.read & audit_logs.read -> 403, but has appointments.staff.reception -> 200 on defaults
+        // Manager reads parameters but lacks audit_logs.read
         using var mgrCfg = new HttpRequestMessage(HttpMethod.Get, "/api/system-config");
         mgrCfg.Headers.Add("X-Test-UserId", managerId.ToString());
         mgrCfg.Headers.Add("X-Test-Role", "Manager");
         using var mgrCfgRes = await client.SendAsync(mgrCfg);
-        Assert.Equal(HttpStatusCode.Forbidden, mgrCfgRes.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, mgrCfgRes.StatusCode);
 
         using var mgrDefaults = new HttpRequestMessage(HttpMethod.Get, "/api/system-config/defaults");
         mgrDefaults.Headers.Add("X-Test-UserId", managerId.ToString());

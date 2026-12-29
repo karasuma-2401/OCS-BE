@@ -10,7 +10,7 @@ using OCS.Api.Models.Pos;
 
 namespace OCS.Api.Controllers;
 
-[ApiController, Route("api/early-withdrawals"), Authorize(Roles = "Admin,Manager,Staff")]
+[ApiController, Route("api/early-withdrawals"), Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class EarlyWithdrawalsController(EarlyWithdrawalService service, IVietQrPaymentService vietQr) : ControllerBase
 {

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
+using OCS.Api.Authorization;
 using OCS.Api.Controllers;
 using OCS.Api.Models.Pos;
 using OCS.Api.Services;
@@ -146,7 +147,7 @@ public sealed class RemoteScannerTests
 
         var createMethod = typeof(RemoteScannerController).GetMethod(nameof(RemoteScannerController.CreateSession))!;
         var authAttr = Assert.Single(createMethod.GetCustomAttributes(typeof(AuthorizeAttribute), false).Cast<AuthorizeAttribute>());
-        Assert.Equal("Admin,Manager,Staff", authAttr.Roles);
+        Assert.Equal(AuthorizationPolicies.ShopAccess, authAttr.Policy);
 
         var pushMethod = typeof(RemoteScannerController).GetMethod(nameof(RemoteScannerController.PushScan))!;
         Assert.NotEmpty(pushMethod.GetCustomAttributes(typeof(AllowAnonymousAttribute), false));

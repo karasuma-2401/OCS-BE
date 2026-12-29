@@ -12,7 +12,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/consignments")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 public sealed class ConsignmentsController(IConsignmentService consignmentService) : ControllerBase
 {
     /// <summary>
@@ -50,7 +50,7 @@ public sealed class ConsignmentsController(IConsignmentService consignmentServic
 
     /// <summary>Lấy nội dung mẫu hợp đồng để khách xem trước khi ký.</summary>
     [HttpGet("reception-template")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> ReceptionTemplate(
         [FromServices] IContractTemplateService templates,

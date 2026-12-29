@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Configuration;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
@@ -72,17 +73,22 @@ public sealed class AccountManagementServiceTests
     }
 
     [Fact]
-    public async Task ManagerCannotResetPassword()
+    public async Task DelegatedResetIsLimitedToAccountsWithoutExtraPermissions()
     {
         var manager = CreateAccount(Role.ManagerRoleId, "Manager");
         var staff = CreateAccount(Role.StaffRoleId, "Staff");
         using var unitOfWork = new TestUnitOfWork(manager, staff);
+        unitOfWork.Auth.Permissions[manager.Id] = [PermissionCatalog.AccountsResetPassword, PermissionCatalog.ScreenPos];
+        unitOfWork.Auth.Permissions[staff.Id] = [PermissionCatalog.ScreenPos, PermissionCatalog.SettlementsManage];
         var service = new AccountManagementService(unitOfWork, new PasswordHasher(), TestConfiguration());
 
-        var result = await service.ResetPasswordAsync(manager.Id, staff.Id,
-            new ResetAccountPasswordRequest("Example123!"));
+        var blocked = await service.ResetPasswordAsync(manager.Id, staff.Id, new ResetAccountPasswordRequest("Example123!"));
+        Assert.Equal("ACCOUNT.PRIVILEGE_EXCEEDED", blocked.Error?.Code);
+        Assert.Null(staff.PasswordHash);
 
-        Assert.Equal("ACCOUNT.FORBIDDEN", result.Error?.Code);
+        unitOfWork.Auth.Permissions[staff.Id] = [PermissionCatalog.ScreenPos];
+        Assert.True((await service.ResetPasswordAsync(manager.Id, staff.Id, new ResetAccountPasswordRequest("Example123!"))).IsSuccess);
+        Assert.NotNull(staff.PasswordHash);
     }
 
     [Fact]
@@ -136,18 +142,6 @@ public sealed class AccountManagementServiceTests
         Assert.True(result.IsSuccess);
         Assert.Equal("PasswordReset", result.Data!.Items.Single().Action);
         Assert.Empty(result.Data.Items.Single().Changes.EnumerateObject());
-    }
-
-    [Fact]
-    public async Task ManagerCannotReadAccountHistory()
-    {
-        var manager = CreateAccount(Role.ManagerRoleId, "Manager");
-        using var unitOfWork = new TestUnitOfWork(manager);
-        var service = new AccountManagementService(unitOfWork, new PasswordHasher(), TestConfiguration());
-
-        var result = await service.GetAccountHistoryAsync(manager.Id, new PagedRequest(), null);
-
-        Assert.Equal("ACCOUNT.FORBIDDEN", result.Error?.Code);
     }
 
     [Fact]
@@ -218,18 +212,20 @@ public sealed class AccountManagementServiceTests
     }
 
     [Fact]
-    public async Task ManagerCannotUpdateAccountIdentity()
+    public async Task DelegatedIdentityUpdateIsLimitedToAccountsWithoutExtraPermissions()
     {
         var manager = CreateAccount(Role.ManagerRoleId, "Manager");
         var staff = CreateAccount(Role.StaffRoleId, "Staff");
         staff.Username = "staff";
         using var unitOfWork = new TestUnitOfWork(manager, staff);
+        unitOfWork.Auth.Permissions[staff.Id] = [PermissionCatalog.SettlementsManage];
         var service = new AccountManagementService(unitOfWork, new PasswordHasher(), TestConfiguration());
 
         var result = await service.UpdateAccountInfoAsync(manager.Id, staff.Id,
             new UpdateAccountInfoRequest("New Name", "new@example.com", "0900000000", "new_staff"));
 
-        Assert.Equal("ACCOUNT.FORBIDDEN", result.Error?.Code);
+        Assert.Equal("ACCOUNT.PRIVILEGE_EXCEEDED", result.Error?.Code);
+        Assert.Equal("staff", staff.Username);
     }
 
     [Fact]
@@ -467,18 +463,47 @@ public sealed class AccountManagementServiceTests
     }
 
     [Fact]
-    public async Task ManagerCannotAssignRoles()
+    public async Task DelegatedRoleAssignmentCannotGrantMoreThanTheRequesterHolds()
     {
         var manager = CreateAccount(Role.ManagerRoleId, "Manager");
         var staff = CreateAccount(Role.StaffRoleId, "Staff");
         using var unitOfWork = new TestUnitOfWork(manager, staff);
+        var custom = new Role { Code = "KeToan", Name = "Kế toán" };
+        unitOfWork.Auth.Roles.Add(custom);
+        unitOfWork.Auth.Permissions[manager.Id] = [PermissionCatalog.AccountsRoles, PermissionCatalog.SettlementsRead];
+        unitOfWork.Auth.Permissions[custom.Id] = [PermissionCatalog.SettlementsManage];
         var service = new AccountManagementService(unitOfWork, new PasswordHasher(), TestConfiguration());
 
-        var result = await service.UpdateRolesAsync(manager.Id, staff.Id,
-            new UpdateAccountRolesRequest(["Admin"]));
-
-        Assert.Equal("ACCOUNT.FORBIDDEN", result.Error?.Code);
+        foreach (var code in new[] { "Admin", "KeToan" })
+            Assert.Equal("ACCOUNT.PRIVILEGE_EXCEEDED", (await service.UpdateRolesAsync(
+                manager.Id, staff.Id, new UpdateAccountRolesRequest([code]))).Error?.Code);
+        Assert.Equal("ACCOUNT.INVALID_ROLES", (await service.UpdateRolesAsync(
+            manager.Id, staff.Id, new UpdateAccountRolesRequest(["Customer"]))).Error?.Code);
         Assert.Equal(Role.StaffRoleId, staff.AccountRoles.Single().RoleId);
+
+        unitOfWork.Auth.Permissions[custom.Id] = [PermissionCatalog.SettlementsRead];
+        var result = await service.UpdateRolesAsync(manager.Id, staff.Id, new UpdateAccountRolesRequest(["ketoan"]));
+        Assert.Equal(["KeToan"], result.Data!.Roles);
+        Assert.Equal(custom.Id, staff.AccountRoles.Single().RoleId);
+    }
+
+    [Fact]
+    public async Task CreatingAnAccountWithACustomRoleNeedsTheRoleAssignmentPermission()
+    {
+        var manager = CreateAccount(Role.ManagerRoleId, "Manager");
+        using var unitOfWork = new TestUnitOfWork(manager);
+        var custom = new Role { Code = "KeToan", Name = "Kế toán" };
+        unitOfWork.Auth.Roles.Add(custom);
+        var service = new AccountManagementService(unitOfWork, new PasswordHasher(), TestConfiguration());
+        var request = new CreateInternalAccountRequest("Kế toán A", "ketoan@example.com",
+            "0900000000", "ketoan_a", "Example123!", "Kế toán", new DateOnly(2026, 11, 5), "KeToan");
+
+        Assert.Equal("ACCOUNT.FORBIDDEN", (await service.CreateInternalAccountAsync(manager.Id, request)).Error?.Code);
+        Assert.Null(unitOfWork.Auth.CreatedAccount);
+
+        unitOfWork.Auth.Permissions[manager.Id] = [PermissionCatalog.AccountsRoles];
+        Assert.Equal(["KeToan"], (await service.CreateInternalAccountAsync(manager.Id, request)).Data!.Roles);
+        Assert.Equal(custom.Id, unitOfWork.Auth.CreatedAccount!.AccountRoles.Single().RoleId);
     }
 
     [Fact]
@@ -619,6 +644,18 @@ public sealed class AccountManagementServiceTests
         public Account? CreatedAccount { get; private set; }
         public Guid? LastRoleFilter { get; private set; }
         public List<AuditLog> AuditLogs { get; } = [];
+        public List<Role> Roles { get; } =
+        [
+            new() { Id = Role.AdminRoleId, Code = "Admin" }, new() { Id = Role.ManagerRoleId, Code = "Manager" },
+            new() { Id = Role.StaffRoleId, Code = "Staff" }, new() { Id = Role.CustomerRoleId, Code = "Customer" }
+        ];
+        /// <summary>Quyền theo mã tài khoản hoặc mã vai trò.</summary>
+        public Dictionary<Guid, List<string>> Permissions { get; } = [];
+        public Task<List<Role>> GetRolesAsync(CancellationToken cancellationToken = default) => Task.FromResult(Roles);
+        public Task<List<string>> GetEffectivePermissionsAsync(Guid accountId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Permissions.GetValueOrDefault(accountId) ?? []);
+        public Task<List<string>> GetRolePermissionCodesAsync(IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default) =>
+            Task.FromResult(roleIds.SelectMany(id => Permissions.GetValueOrDefault(id) ?? []).ToList());
         public Task<Account?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(accounts.FirstOrDefault(a => a.Id == id));
         public Task LockAccountAsync(Guid accountId, CancellationToken cancellationToken = default) => Task.CompletedTask;

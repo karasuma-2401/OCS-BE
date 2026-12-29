@@ -36,7 +36,6 @@ public class ProductsController(IProductService productService) : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.ProductsRead)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
@@ -45,7 +44,6 @@ public class ProductsController(IProductService productService) : ControllerBase
     }
 
     [HttpGet("barcode/{barcode}")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.ProductsRead)]
     public async Task<IActionResult> GetByBarcode(string barcode, CancellationToken cancellationToken)
     {
@@ -54,7 +52,6 @@ public class ProductsController(IProductService productService) : ControllerBase
     }
 
     [HttpPost]
-    [Authorize(Roles = "Admin,Manager,Staff")]
     [Authorize(Policy = PermissionCatalog.ProductsCreate)]
     public async Task<IActionResult> Create([FromBody] CreateProductDto dto, CancellationToken cancellationToken)
     {

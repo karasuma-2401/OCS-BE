@@ -38,7 +38,6 @@ internal static class NotificationHelper
         AppDbContext db,
         string permissionCode,
         Guid? excludeAccountId = null,
-        bool requireManagerOrAdmin = false,
         CancellationToken cancellationToken = default)
     {
         var query = db.Accounts.AsNoTracking()
@@ -48,11 +47,6 @@ internal static class NotificationHelper
                      && a.EmployeeProfile.Status == EmployeeStatus.Working
                      && a.AccountRoles.Any(ar =>
                          ar.Role.RolePermissions.Any(rp => rp.Permission.Code == permissionCode)));
-
-        if (requireManagerOrAdmin)
-        {
-            query = query.Where(a => a.AccountRoles.Any(ar => ar.Role.Code == "Admin" || ar.Role.Code == "Manager"));
-        }
 
         if (excludeAccountId is Guid excluded && excluded != Guid.Empty)
         {

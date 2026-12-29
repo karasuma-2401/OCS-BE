@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OCS.Api.Authorization;
 using OCS.Api.Extensions;
 using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Pos;
@@ -14,7 +15,7 @@ namespace OCS.Api.Controllers;
 public sealed class RemoteScannerController(IRemoteScannerSessionService sessionService) : ControllerBase
 {
     [HttpPost("sessions")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     [ProducesResponseType(typeof(RemoteScannerSessionCreatedDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> CreateSession(CancellationToken cancellationToken)
     {
@@ -28,7 +29,7 @@ public sealed class RemoteScannerController(IRemoteScannerSessionService session
     }
 
     [HttpGet("sessions/{sessionId}/events")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     [ProducesResponseType(typeof(RemoteScannerEventsResponseDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> WaitForEvents(
         string sessionId,
@@ -51,7 +52,7 @@ public sealed class RemoteScannerController(IRemoteScannerSessionService session
     }
 
     [HttpDelete("sessions/{sessionId}")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     public async Task<IActionResult> CloseSession(
         string sessionId,
         CancellationToken cancellationToken)

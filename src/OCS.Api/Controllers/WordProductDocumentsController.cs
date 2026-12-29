@@ -11,7 +11,7 @@ namespace OCS.Api.Controllers;
 /// <summary>Tạo phiếu sản phẩm và barcode theo mẫu phiếu của cửa hàng.</summary>
 [ApiController]
 [Route("api/product-documents")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [Authorize(Policy = PermissionCatalog.ProductsRead)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class WordProductDocumentsController(AppDbContext db) : ControllerBase

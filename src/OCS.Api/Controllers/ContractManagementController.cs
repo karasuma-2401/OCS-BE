@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OCS.Api.Authorization;
 using OCS.Api.Interfaces.Services;
 
 namespace OCS.Api.Controllers;
@@ -7,7 +8,7 @@ namespace OCS.Api.Controllers;
 /// <summary>Danh sách hợp đồng dành cho quản lý.</summary>
 [ApiController]
 [Route("api/contracts")]
-[Authorize(Roles = "Admin,Manager")]
+[Authorize(Policy = PermissionCatalog.ContractsRead)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ContractManagementController(IContractService contracts) : ControllerBase
 {

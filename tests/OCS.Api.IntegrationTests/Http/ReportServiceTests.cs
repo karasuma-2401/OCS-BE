@@ -294,7 +294,6 @@ public sealed class ReportServiceTests
         Assert.Contains(PermissionCatalog.ReportsRead, PermissionCatalog.DefaultsFor("Admin"));
         Assert.Contains(PermissionCatalog.ReportsRead, PermissionCatalog.DefaultsFor("Manager"));
         Assert.DoesNotContain(PermissionCatalog.ReportsRead, PermissionCatalog.DefaultsFor("Staff"));
-        Assert.False(PermissionCatalog.CanAssign("Staff", PermissionCatalog.ReportsRead));
 
         var databaseName = Guid.NewGuid().ToString();
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

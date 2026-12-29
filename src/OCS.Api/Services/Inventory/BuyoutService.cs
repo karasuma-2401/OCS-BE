@@ -128,7 +128,6 @@ public sealed partial class BuyoutService(AppDbContext db, TimeProvider clock,
             });
         var reviewers = autoApproved ? [] : await db.Accounts.Where(a => a.AccountType == AccountType.Internal && a.Status == AccountStatus.Active &&
             a.EmployeeProfile != null && a.EmployeeProfile.Status == EmployeeStatus.Working &&
-            a.AccountRoles.Any(ar => ar.Role.Code == "Admin" || ar.Role.Code == "Manager") &&
             a.AccountRoles.Any(ar => ar.Role.RolePermissions.Any(rp => rp.Permission.Code == PermissionCatalog.ProductsApprove)))
             .Select(a => a.Id).Distinct().ToListAsync(ct);
         var now = clock.GetUtcNow();

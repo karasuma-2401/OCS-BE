@@ -11,19 +11,20 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/buyouts")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class BuyoutsController(BuyoutService service) : ControllerBase
+public sealed class BuyoutsController(BuyoutService service, IAuthorizationService authorization) : ControllerBase
 {
     /// <summary>Lay cau hinh nguong tu duyet.</summary>
     [HttpGet("approval-config")]
-    [Authorize(Policy = PermissionCatalog.ProductsRead)]
-    public async Task<IActionResult> ApprovalConfig(CancellationToken ct) => Ok(await service.GetApprovalConfigAsync(ct));
+    public async Task<IActionResult> ApprovalConfig(CancellationToken ct) =>
+        (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded
+        || (await authorization.AuthorizeAsync(User, PermissionCatalog.SettingsRead)).Succeeded
+            ? Ok(await service.GetApprovalConfigAsync(ct)) : Forbid();
 
     /// <summary>Cap nhat nguong tu duyet.</summary>
     [HttpPut("approval-config")]
-    [Authorize(Roles = "Admin,Manager")]
-    [Authorize(Policy = PermissionCatalog.ProductsApprove)]
+    [Authorize(Policy = PermissionCatalog.SettingsUpdate)]
     public async Task<IActionResult> UpdateApprovalConfig(UpdateBuyoutApprovalConfigRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await service.UpdateApprovalConfigAsync(actor, request, ct)).ToActionResult(this) : Unauthorized();
 
@@ -70,7 +71,6 @@ public sealed class BuyoutsController(BuyoutService service) : ControllerBase
 
     /// <summary>Quan ly duyet hoac tu choi phieu dang cho.</summary>
     [HttpPost("{id:guid}/review")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.ProductsApprove)]
     public async Task<IActionResult> Review(Guid id, ReviewBuyoutRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await service.ReviewAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();

@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 /// <summary>Danh mục nhập sản phẩm; type là categories, brands, sizes hoặc materials.</summary>
 [ApiController]
 [Route("api/catalogs")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 public sealed class CatalogsController(CatalogService catalogs) : ControllerBase
 {
     [HttpGet("options")]

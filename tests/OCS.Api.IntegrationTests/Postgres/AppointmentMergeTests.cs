@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Controllers;
 using OCS.Api.Entities;
@@ -15,14 +16,13 @@ namespace OCS.Api.IntegrationTests;
 public sealed class AppointmentMergeTests
 {
     [Theory]
-    [InlineData(nameof(AppointmentsController.GetAppointments))]
-    [InlineData(nameof(AppointmentsController.UpdateStatus))]
-    [InlineData(nameof(AppointmentsController.StartReception))]
-    public void StaffOperationsRequireStaffRoles(string action)
+    [InlineData(nameof(AppointmentsController.GetAppointments), PermissionCatalog.AppointmentsStaffRead)]
+    [InlineData(nameof(AppointmentsController.UpdateStatus), PermissionCatalog.AppointmentsStaffUpdate)]
+    [InlineData(nameof(AppointmentsController.StartReception), PermissionCatalog.AppointmentsStaffReception)]
+    public void StaffOperationsRequireTheirPermission(string action, string permission)
     {
         var method = typeof(AppointmentsController).GetMethod(action)!;
-        var authorize = Assert.Single(method.GetCustomAttributes<AuthorizeAttribute>(), attribute => attribute.Roles is not null);
-        Assert.Equal("Admin,Manager,Staff", authorize.Roles);
+        Assert.Equal(permission, Assert.Single(method.GetCustomAttributes<AuthorizeAttribute>()).Policy);
     }
 
     [Fact]

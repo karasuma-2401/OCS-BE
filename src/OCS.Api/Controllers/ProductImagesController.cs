@@ -17,8 +17,7 @@ public sealed class ProductImagesController(IContractService contracts, IAuthori
     {
         var image = await contracts.GetImageAsync(id, cancellationToken);
         if (image is null) return NotFound();
-        if (!image.IsPublic && (!(User.IsInRole("Admin") || User.IsInRole("Manager") || User.IsInRole("Staff")) ||
-            !(await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded)) return NotFound();
+        if (!image.IsPublic && !(await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded) return NotFound();
         Response.Headers.CacheControl = "no-store";
         Response.Headers.XContentTypeOptions = "nosniff";
         return File(image.Content, image.ContentType);

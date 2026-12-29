@@ -181,7 +181,7 @@ public sealed class IncidentService(
         var contractNumber = product.ConsignmentContract?.ContractNumber ?? string.Empty;
         var pendingNotices = new List<Notification>();
         var reviewers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
-            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, cancellationToken: ct);
         foreach (var reviewerId in reviewers)
         {
             pendingNotices.Add(NotificationHelper.Create(
@@ -233,7 +233,7 @@ public sealed class IncidentService(
         report.UpdatedAt = now;
         var pendingNotices = new List<Notification>();
         var reviewers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
-            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+            db, PermissionCatalog.IncidentsReview, excludeAccountId: actor, cancellationToken: ct);
         foreach (var reviewerId in reviewers)
         {
             pendingNotices.Add(NotificationHelper.Create(

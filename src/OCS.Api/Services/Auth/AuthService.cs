@@ -175,8 +175,7 @@ public sealed partial class AuthService : IAuthService
             // Never return success when session persistence fails.
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             var permissions = await _unitOfWork.AuthRepository.GetEffectivePermissionsAsync(account.Id, cancellationToken);
-            if (roles.Contains("Admin", StringComparer.Ordinal))
-                permissions = permissions.Concat(PermissionCatalog.RequiredAdminCodes).Distinct(StringComparer.Ordinal).ToList();
+            permissions = PermissionCatalog.Effective(permissions, roles.Contains("Admin", StringComparer.Ordinal));
             var user = new UserDto(account.Id, account.FullName, account.Email, account.PhoneNumber, roles, account.Username, permissions);
             LogLoginSuccess(_logger, account.Id);
             return Result.Success(new LoginResultDto(token, expiresIn, expiresAt, user));
@@ -351,8 +350,7 @@ public sealed partial class AuthService : IAuthService
         var remainingSeconds = Math.Max(0, (int)Math.Ceiling((session.ExpiresAt - now).TotalSeconds));
 
         var permissions = await _unitOfWork.AuthRepository.GetEffectivePermissionsAsync(account.Id, cancellationToken);
-        if (roles.Contains("Admin", StringComparer.Ordinal))
-            permissions = permissions.Concat(PermissionCatalog.RequiredAdminCodes).Distinct(StringComparer.Ordinal).ToList();
+        permissions = PermissionCatalog.Effective(permissions, roles.Contains("Admin", StringComparer.Ordinal));
         var userDto = new UserDto(
             account.Id,
             account.FullName,

@@ -67,7 +67,7 @@ public sealed partial class SettlementService
         db.Payouts.Add(payout);
         var pendingNotices = new List<Notification>();
         var approvers = await NotificationHelper.GetInternalRecipientsByPermissionAsync(
-            db, PermissionCatalog.SettlementsManage, excludeAccountId: actor, requireManagerOrAdmin: true, cancellationToken: ct);
+            db, PermissionCatalog.SettlementsManage, excludeAccountId: actor, cancellationToken: ct);
         foreach (var approverId in approvers)
         {
             pendingNotices.Add(NotificationHelper.Create(

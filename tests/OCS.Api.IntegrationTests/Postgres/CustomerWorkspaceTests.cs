@@ -124,10 +124,10 @@ public sealed class CustomerWorkspaceTests
     }
 
     [Fact]
-    public void WorkspaceRequiresStoreRoleAndBothCustomerPermissions()
+    public void WorkspaceRequiresShopAccessAndBothCustomerPermissions()
     {
         var rules = typeof(CustomerWorkspaceController).GetCustomAttributes<AuthorizeAttribute>().ToArray();
-        Assert.Contains(rules, r => r.Roles == "Admin,Manager,Staff");
+        Assert.Contains(rules, r => r.Policy == AuthorizationPolicies.ShopAccess);
         Assert.Contains(rules, r => r.Policy == PermissionCatalog.CustomersRead);
         Assert.Contains(rules, r => r.Policy == PermissionCatalog.ScreenCustomers);
     }
