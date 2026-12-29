@@ -2,13 +2,11 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
-using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Controllers;
 using OCS.Api.Entities;
-using OCS.Api.Interfaces.Services;
+using OCS.Api.Interfaces.Repositories;
 using OCS.Api.Models.Appointments;
-using OCS.Api.Models.Notifications;
 using OCS.Api.Repositories;
 using OCS.Api.Services;
 
@@ -54,20 +52,21 @@ public sealed class AppointmentMergeTests
         Assert.Equal(1, await context.Appointments.CountAsync());
         Assert.Equal(1, await context.Notifications.CountAsync());
 
-        var failing = new AppointmentService(unit, new FailingNotificationService());
+        using var failingUnit = new UnitOfWork(context, new ProductRepository(context), new AuthRepository(context), new AppointmentRepository(context), new FailingNotificationRepository(), new CustomerProfileRepository(context));
+        var failing = new AppointmentService(failingUnit, new NotificationService(failingUnit));
         await Assert.ThrowsAsync<InvalidOperationException>(() => failing.CreateAsync(account.Id, request));
         await using var verify = database.Context();
         Assert.Equal(1, await verify.Appointments.CountAsync());
         Assert.Equal(1, await verify.Notifications.CountAsync());
     }
 
-    private sealed class FailingNotificationService : INotificationService
+    private sealed class FailingNotificationRepository : INotificationRepository
     {
-        public Task<FcmDispatchResult?> DispatchSavedAsync(Notification notification, IReadOnlyDictionary<string, string>? extraData = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Result<NotificationDto>> CreateAsync(CreateNotificationDto dto, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Simulated notification failure.");
-        public Task<IReadOnlyList<NotificationDto>> GetForUserAsync(Guid accountId, int limit = 50, bool unreadOnly = false, string? category = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void Add(Notification notification) => throw new InvalidOperationException("Simulated notification failure.");
+        public void Update(Notification notification) => throw new NotSupportedException();
+        public IAsyncEnumerable<Notification> ListForRecipient(Guid accountId, bool unreadOnly, string? category, int limit) => throw new NotSupportedException();
         public Task<int> GetUnreadCountAsync(Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Result<bool>> MarkAsReadAsync(Guid notificationId, Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Result<bool>> MarkAllAsReadAsync(Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<Notification>> GetUnreadByRecipientAccountIdAsync(Guid accountId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<Notification?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }
