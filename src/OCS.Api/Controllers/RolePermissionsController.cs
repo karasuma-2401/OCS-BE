@@ -43,6 +43,8 @@ public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepos
             .ThenInclude(rolePermission => rolePermission.Permission)
             .OrderBy(role => role.Code)
             .ToListAsync(cancellationToken);
+        var accountCounts = await dbContext.AccountRoles.GroupBy(accountRole => accountRole.RoleId)
+            .ToDictionaryAsync(group => group.Key, group => group.Count(), cancellationToken);
 
         return Ok(roles.Select(role => new RolePermissionsDto(
                 role.Id,
@@ -53,7 +55,9 @@ public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepos
                     ? role.RolePermissions.Select(rolePermission => rolePermission.Permission.Code)
                         .Concat(PermissionCatalog.RequiredAdminCodes)
                     : role.RolePermissions.Select(rolePermission => rolePermission.Permission.Code)).Distinct().Order().ToArray(),
-                role.Code == "Admin")).ToArray());
+                role.Code == "Admin",
+                Role.IsBuiltIn(role.Id),
+                accountCounts.GetValueOrDefault(role.Id))).ToArray());
     }
 
     /// <summary>Danh sách vai trò nhân viên để lọc và gán tài khoản.</summary>
@@ -69,7 +73,7 @@ public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepos
     public async Task<IActionResult> CreateRole([FromBody] CreateRoleRequest request, CancellationToken cancellationToken)
     {
         var name = Regex.Replace(request.Name?.Trim() ?? string.Empty, @"\s+", " ");
-        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        var description = NormalizeDescription(request.Description);
         var code = RoleCode.FromName(name);
         if (code.Length == 0 || name.Length > 100 || description?.Length > 500)
             return BadRequest(new ProblemDetails { Title = "Tên vai trò cần có chữ hoặc số và tối đa 100 ký tự; mô tả tối đa 500 ký tự." });
@@ -91,13 +95,15 @@ public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepos
         }
 
         return StatusCode(StatusCodes.Status201Created,
-            new RolePermissionsDto(created.Id, created.Code, created.Name, created.Description, [], false));
+            new RolePermissionsDto(created.Id, created.Code, created.Name, created.Description, [], false, false, 0));
     }
 
-    private ConflictObjectResult DuplicateRole() => Conflict(new ProblemDetails
+    private ConflictObjectResult DuplicateRole() => RoleConflict("Đã có vai trò trùng tên này. Vui lòng chọn tên khác.");
+
+    private ConflictObjectResult RoleConflict(string title) => Conflict(new ProblemDetails
     {
         Status = StatusCodes.Status409Conflict,
-        Title = "Đã có vai trò trùng tên này. Vui lòng chọn tên khác."
+        Title = title
     });
 
     [HttpPut("roles/{roleId:guid}/permissions")]
@@ -199,6 +205,58 @@ public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepos
 
         await dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return Ok(new RolePermissionsDto(role.Id, role.Code, role.Name, role.Description, codes, role.Code == "Admin"));
+        return Ok(new RolePermissionsDto(role.Id, role.Code, role.Name, role.Description, codes, role.Code == "Admin",
+            Role.IsBuiltIn(role.Id), await CountAccountsAsync(role.Id, cancellationToken)));
     }
+
+    /// <summary>Sửa mô tả của vai trò, kể cả vai trò có sẵn.</summary>
+    [HttpPatch("roles/{roleId:guid}")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
+    public async Task<IActionResult> UpdateRole(Guid roleId, [FromBody] UpdateRoleRequest request, CancellationToken cancellationToken)
+    {
+        var description = NormalizeDescription(request.Description);
+        if (description?.Length > 500)
+            return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "Mô tả tối đa 500 ký tự." });
+        var role = await dbContext.Roles.FirstOrDefaultAsync(item => item.Id == roleId, cancellationToken);
+        if (role is null)
+            return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "Không tìm thấy vai trò." });
+
+        role.Description = description;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private static string? NormalizeDescription(string? description) =>
+        string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+
+    /// <summary>Xóa vai trò tự tạo khi không còn tài khoản nào giữ nó.</summary>
+    [HttpDelete("roles/{roleId:guid}")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
+    public async Task<IActionResult> DeleteRole(Guid roleId, CancellationToken cancellationToken)
+    {
+        if (Role.IsBuiltIn(roleId))
+            return RoleConflict("Không thể xóa vai trò có sẵn của hệ thống.");
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        // Khóa dòng vai trò: lượt gán vai trò cùng lúc phải chờ, nên số tài khoản đếm được là số cuối cùng.
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Roles\" WHERE \"Id\" = {roleId} FOR UPDATE", cancellationToken);
+        var role = await dbContext.Roles.Include(item => item.RolePermissions)
+            .FirstOrDefaultAsync(item => item.Id == roleId, cancellationToken);
+        if (role is null)
+            return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "Không tìm thấy vai trò." });
+
+        var accountCount = await CountAccountsAsync(roleId, cancellationToken);
+        if (accountCount > 0)
+            return RoleConflict($"Còn {accountCount} tài khoản đang giữ vai trò này. Hãy đổi vai trò của các tài khoản đó trước khi xóa.");
+
+        dbContext.RolePermissions.RemoveRange(role.RolePermissions);
+        dbContext.Roles.Remove(role);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private Task<int> CountAccountsAsync(Guid roleId, CancellationToken cancellationToken) =>
+        dbContext.AccountRoles.CountAsync(accountRole => accountRole.RoleId == roleId, cancellationToken);
 }

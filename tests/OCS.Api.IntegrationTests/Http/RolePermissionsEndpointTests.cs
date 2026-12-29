@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OCS.Api.Context.Interceptors;
 using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Context;
@@ -64,6 +65,48 @@ public sealed class RolePermissionsEndpointTests
         // Mọi vai trò có sẵn cũng nhận được mọi quyền.
         foreach (var builtIn in new[] { Role.AdminRoleId, Role.ManagerRoleId, Role.StaffRoleId, Role.CustomerRoleId })
             await GrantAsync(adminClient, builtIn, [.. PermissionCatalog.KnownCodes]);
+    }
+
+    [PostgresFact]
+    public async Task OnlyUnusedCustomRolesCanBeDeleted()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var admin = await AddAccountAsync(database, Role.AdminRoleId);
+        await using var factory = CreateFactory(database);
+        using var client = Client(factory, admin, "Admin");
+        using var created = await client.PostAsJsonAsync("/api/roles", new CreateRoleRequest("Kế toán", null));
+        var role = (await created.Content.ReadFromJsonAsync<RolePermissionsDto>())!;
+        await GrantAsync(client, role.Id, PermissionCatalog.ProductsRead);
+        var accountant = await AddAccountAsync(database, role.Id);
+
+        var listed = (await client.GetFromJsonAsync<List<RolePermissionsDto>>("/api/roles"))!;
+        Assert.Equal((false, 1), listed.Where(item => item.Id == role.Id).Select(item => (item.IsBuiltIn, item.AccountCount)).Single());
+        Assert.Equal(4, listed.Count(item => item.IsBuiltIn));
+        foreach (var builtIn in listed.Where(item => item.IsBuiltIn))
+            Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/roles/{builtIn.Id}")).StatusCode);
+
+        // Mô tả sửa được ở mọi vai trò, không đụng tới quyền.
+        foreach (var item in listed)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PatchAsJsonAsync($"/api/roles/{item.Id}", new UpdateRoleRequest($"  Mô tả {item.Code} "))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync($"/api/roles/{item.Id}", new UpdateRoleRequest(new string('a', 501)))).StatusCode);
+        }
+        var described = (await client.GetFromJsonAsync<List<RolePermissionsDto>>("/api/roles"))!;
+        Assert.All(described, item => Assert.Equal($"Mô tả {item.Code}", item.Description));
+        Assert.Equal(listed.Select(item => item.PermissionCodes.Count), described.Select(item => item.PermissionCodes.Count));
+
+        using var inUse = await client.DeleteAsync($"/api/roles/{role.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, inUse.StatusCode);
+        Assert.Contains("1 tài khoản", (await inUse.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>())!.Title);
+
+        await using var db = database.Context();
+        Assert.True(await db.RolePermissions.AnyAsync(item => item.RoleId == role.Id));
+        await db.AccountRoles.Where(item => item.AccountId == accountant).ExecuteDeleteAsync();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/roles/{role.Id}")).StatusCode);
+        Assert.False(await db.Roles.AnyAsync(item => item.Id == role.Id));
+        Assert.False(await db.RolePermissions.AnyAsync(item => item.RoleId == role.Id));
+        Assert.True(await db.AuditLogs.AnyAsync(log => log.Action == "RoleDeleted" && log.ActorAccountId == admin));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/roles/{role.Id}")).StatusCode);
     }
 
     [PostgresFact]
@@ -205,7 +248,8 @@ public sealed class RolePermissionsEndpointTests
                 services.RemoveAll<DbContextOptions<AppDbContext>>();
                 services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
                 services.RemoveAll<AppDbContext>();
-                services.AddDbContext<AppDbContext>(options => options.UseNpgsql(database.ConnectionString));
+                services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(database.ConnectionString)
+                    .AddInterceptors(provider.GetRequiredService<TimestampSaveChangesInterceptor>(), provider.GetRequiredService<AuditSaveChangesInterceptor>()));
                 services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = "RoleTest";
