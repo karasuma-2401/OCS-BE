@@ -48,6 +48,12 @@ WITH checks(label, actual, expected) AS (
            JOIN "Permissions" p ON p."Id" = rp."PermissionId"
            WHERE p."Code" IN ('accounts.create', 'accounts.update', 'accounts.status',
                               'accounts.history', 'accounts.reset-password',
-                              'expiry.read', 'expiry.mark-unclaimed')), 7)
+                              'expiry.read', 'expiry.mark-unclaimed')), 7),
+      ('goods in shop for stock count', (SELECT count(*) FROM "Products"
+           WHERE "Status" IN ('PendingProcessing', 'OnSale', 'Expired', 'IncidentPending')), 38),
+      ('stock count permission for Admin, Manager & Staff', (SELECT count(*) FROM "RolePermissions" rp
+           JOIN "Roles" r ON r."Id" = rp."RoleId" AND r."Code" IN ('Admin', 'Manager', 'Staff')
+           JOIN "Permissions" p ON p."Id" = rp."PermissionId"
+           WHERE p."Code" = 'products.stock-count'), 3)
 )
 SELECT label, actual, expected, actual IS NOT DISTINCT FROM expected AS ok FROM checks;

@@ -189,6 +189,17 @@ public sealed class FullShopSeederTests
         Assert.Equal("ReadyFinal", readyContract.EligibilityKind);
         Assert.Equal(435_000m, readyContract.EligiblePayoutAmount);
 
+        // Stock count covers goods of every source still in the shop, and staff can run it
+        var stockCount = await new InventoryService(db).StockCountAsync(CancellationToken.None);
+        Assert.Equal(38, stockCount.Count);
+        Assert.Equal(27, stockCount.Count(x => x.SourceType == "Consignment"));
+        Assert.Equal(7, stockCount.Count(x => x.SourceType == "Buyout"));
+        Assert.Equal(4, stockCount.Count(x => x.SourceType == "StoreOwned"));
+        Assert.Single(stockCount, x => x.Status == "Expired");
+        Assert.Equal(2, stockCount.Count(x => x.Status == "IncidentPending"));
+        Assert.True(await db.RolePermissions.AnyAsync(x =>
+            x.RoleId == OCS.Api.Entities.Role.StaffRoleId && x.Permission.Code == "products.stock-count"));
+
         // Notifications should reference generated codes, never legacy V2-/LS-/KG-SG-/MD-SG-/CT-SG- prefixes
         var notifications = await db.Notifications.ToListAsync();
         Assert.All(notifications, n =>

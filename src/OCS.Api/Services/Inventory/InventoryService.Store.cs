@@ -16,11 +16,15 @@ public sealed partial class InventoryService
         Categories = await db.Categories.Where(x => x.IsActive).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToArrayAsync(ct)
     };
 
+    /// <summary>
+    /// Mọi hàng còn nằm tại cửa hàng, gồm cả hàng hết hạn chưa bàn giao và hàng tạm giữ chờ xác minh sự cố.
+    /// </summary>
     public Task<List<StockCountItem>> StockCountAsync(CancellationToken ct) =>
-        db.Products.AsNoTracking().Where(x => x.SourceType == ProductSourceType.StoreOwned &&
-            (x.Status == ProductStatus.PendingProcessing || x.Status == ProductStatus.OnSale))
+        db.Products.AsNoTracking().Where(x => x.Status == ProductStatus.PendingProcessing || x.Status == ProductStatus.OnSale ||
+            x.Status == ProductStatus.Expired || x.Status == ProductStatus.IncidentPending)
             .OrderBy(x => x.StorageLocation!.Code).ThenBy(x => x.Barcode)
-            .Select(x => new StockCountItem(x.Id, x.Barcode, x.Name, x.StorageLocation == null ? null : x.StorageLocation.Code))
+            .Select(x => new StockCountItem(x.Id, x.Barcode, x.Name, x.StorageLocation == null ? null : x.StorageLocation.Code,
+                x.SourceType.ToString(), x.Status.ToString()))
             .ToListAsync(ct);
 
     private static bool ValidAmount(decimal? value) =>

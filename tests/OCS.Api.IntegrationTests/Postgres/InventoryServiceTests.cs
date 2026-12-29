@@ -16,7 +16,7 @@ public sealed class InventoryServiceTests
     [Theory]
     [InlineData(nameof(InventoryController.Intake), PermissionCatalog.StoreInventory)]
     [InlineData(nameof(InventoryController.StoreOptions), PermissionCatalog.StoreInventory)]
-    [InlineData(nameof(InventoryController.StockCount), PermissionCatalog.StoreInventory)]
+    [InlineData(nameof(InventoryController.StockCount), PermissionCatalog.StockCount)]
     [InlineData(nameof(InventoryController.AdjustStore), PermissionCatalog.StoreInventory)]
     [InlineData(nameof(InventoryController.List), PermissionCatalog.ProductsRead)]
     [InlineData(nameof(InventoryController.Summary), PermissionCatalog.ProductsRead)]
@@ -393,6 +393,7 @@ public sealed class InventoryServiceTests
             Assert.Contains(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Admin"));
             Assert.Contains(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Manager"));
             Assert.DoesNotContain(PermissionCatalog.StoreInventory, PermissionCatalog.DefaultsFor("Staff"));
+            Assert.Contains(PermissionCatalog.StockCount, PermissionCatalog.DefaultsFor("Staff"));
             var actor = Guid.NewGuid();
             var item = new StoreIntakeItem("Áo", "M", existing.BrandId, existing.CategoryId, 95, 0, 120000, 2, null, "Đỏ", "Lụa", null, null);
             var request = new StoreIntakeRequest(Guid.NewGuid(), false, [item]);
@@ -406,7 +407,10 @@ public sealed class InventoryServiceTests
             Assert.Equal(2, batch.Select(x => x.Barcode).Distinct().Count());
             Assert.False((await service.IntakeAsync(actor, request, default)).IsSuccess);
             Assert.Empty(await db.FinancialTransactions.ToListAsync());
-            Assert.Equal(2, (await service.StockCountAsync(default)).Count);
+            var count = await service.StockCountAsync(default);
+            Assert.Equal(3, count.Count);
+            Assert.Contains(count, x => x.Id == existing.Id && x.SourceType == "Consignment" && x.Status == existing.Status.ToString());
+            Assert.Equal(2, count.Count(x => x.SourceType == "StoreOwned"));
             var product = batch[0];
             Assert.False((await service.OfferAsync(product.Id, actor, new(product.Version), default)).IsSuccess);
             Assert.False((await service.AdjustStoreAsync(product.Id, actor, new(product.Version, "Cancel", " ", null), default)).IsSuccess);
@@ -417,7 +421,14 @@ public sealed class InventoryServiceTests
             Assert.Equal(50000m, (await service.DetailAsync(product.Id, default, true)).Data!.PurchasePrice);
             Assert.False((await service.AdjustStoreAsync(product.Id, actor, new(product.Version, "Cancel", "Sai", null), default)).IsSuccess);
             Assert.True((await service.AdjustStoreAsync(product.Id, actor, new(adjusted.Version, "Damaged", "Rách", null), default)).IsSuccess);
-            Assert.Single(await service.StockCountAsync(default));
+            Assert.DoesNotContain(await service.StockCountAsync(default), x => x.Id == product.Id);
+            foreach (var status in Enum.GetValues<ProductStatus>())
+            {
+                (await db.Products.SingleAsync(x => x.Id == existing.Id)).Status = status;
+                await db.SaveChangesAsync();
+                Assert.Equal(status is ProductStatus.PendingProcessing or ProductStatus.OnSale or ProductStatus.Expired or ProductStatus.IncidentPending,
+                    (await service.StockCountAsync(default)).Any(x => x.Id == existing.Id));
+            }
             var moved = (await service.ChangeLocationAsync(batch[1].Id, actor, new(batch[1].Version, existing.StorageLocationId!.Value), default)).Data!;
             Assert.True((await service.OfferAsync(moved.Id, actor, new(moved.Version), default)).IsSuccess);
         }
