@@ -33,7 +33,7 @@ public sealed class InventoryController(InventoryService inventory, IAuthorizati
     public async Task<IActionResult> StoreOptions(CancellationToken ct) => Ok(await inventory.StoreOptionsAsync(ct));
 
     [HttpGet("store/count")]
-    [Authorize(Policy = PermissionCatalog.StoreInventory)]
+    [Authorize(Policy = PermissionCatalog.StockCount)]
     public async Task<IActionResult> StockCount(CancellationToken ct) => Ok(await inventory.StockCountAsync(ct));
 
     [HttpPost("store")]

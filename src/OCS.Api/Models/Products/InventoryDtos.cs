@@ -42,4 +42,4 @@ public sealed record StoreIntakeItem(string Name, string Size, Guid BrandId, Gui
     Guid? LocationId, string? Color, string? Material, string? Description,
     IReadOnlyList<Contracts.ContractImageRequest>? Images);
 public sealed record StoreAdjustmentRequest(Guid ExpectedVersion, string Action, string Reason, decimal? PurchasePrice);
-public sealed record StockCountItem(Guid Id, string Barcode, string Name, string? Location);
+public sealed record StockCountItem(Guid Id, string Barcode, string Name, string? Location, string SourceType, string Status);

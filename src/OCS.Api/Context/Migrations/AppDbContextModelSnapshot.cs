@@ -2367,7 +2367,7 @@ namespace OCS.Api.Context.Migrations
                         {
                             Id = new Guid("30000000-0000-0000-0000-000000000045"),
                             Code = "products.store.manage",
-                            Description = "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm và kiểm kê.",
+                            Description = "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm.",
                             Name = "Quản lý hàng cửa hàng"
                         },
                         new
@@ -2390,6 +2390,13 @@ namespace OCS.Api.Context.Migrations
                             Code = "contracts.default-duration.update",
                             Description = "Đổi số ngày điền sẵn khi lập hợp đồng ký gửi; hợp đồng đã tạo không thay đổi.",
                             Name = "Sửa thời hạn ký gửi mặc định"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000049"),
+                            Code = "products.stock-count",
+                            Description = "Quét và đối chiếu hàng đang ở cửa hàng; không tự thay đổi tồn kho.",
+                            Name = "Kiểm kê kho"
                         });
                 });
 
@@ -2753,6 +2760,21 @@ namespace OCS.Api.Context.Migrations
                     b.ToTable("RolePermissions", (string)null);
 
                     b.HasData(
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
+                        },
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),

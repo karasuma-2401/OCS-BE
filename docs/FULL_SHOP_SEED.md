@@ -22,6 +22,7 @@ Dùng sau khi chuẩn bị một database PostgreSQL **mới, rỗng** (hoặc �
 |---|---|
 | Web khách (`/catalog`) | 32 sản phẩm đang bán, **mỗi mẫu có 3 ảnh** (1 ảnh bìa + 2 ảnh cận cảnh chất liệu/chi tiết cùng món đồ, tổng 96 ảnh R2). Phủ đủ bộ lọc mức giá (gồm 4 món từ 500.000 đ trở lên) và bộ lọc size (`S, M, L, XL, 29, 30, 31, 32, 38, FreeSize`) |
 | Kho và danh mục | 60 mã hàng (32 đang bán + 28 lịch sử/nghiệp vụ) theo đúng tiền tố nguồn `OCS-` / `BO-` / `SO-`, 6 danh mục, 21 thương hiệu đủ 4 hạng (`NoBrand`, `LocalBrand`, `Commercial`, `Luxury`), 4 vị trí kệ `K-01..K-04`, 2 món chờ duyệt nhập bán |
+| Kiểm kê kho | 38 món còn tại cửa hàng (27 ký gửi, 7 mua đứt, 4 hàng cửa hàng), gồm 1 món hết hạn chờ trả và 2 món đang có biên bản sự cố. Đăng nhập `staff@gmail.com` để quét. Mã của 18 món đã bán dùng để thử trường hợp ngoài danh sách |
 | Tài khoản và khách hàng | 3 nhân sự, 10 hồ sơ khách, 4 tài khoản đăng nhập. Phân quyền lấy từ migration của OCS |
 | Tiếp nhận và hợp đồng | 6 khung giờ (sáng 9h–12h và chiều 14h–17h), 14 lịch hẹn có mã `APT-...` (9 đã tiếp nhận, 1 `CheckedIn` hôm nay sẵn sàng lập hợp đồng, 1 `Scheduled` hôm nay của `ngoc@gmail.com`, 1 `Scheduled` ngày mai, 1 hủy, 1 vắng mặt). Có 9 hợp đồng `HD-...`, dùng mẫu 10 điều "Hợp đồng ký gửi thời trang đầy đủ" đang áp dụng sẵn |
 | Thu mua | 12 kiểm định và đề xuất `BO-...`: 10 đã chi tiền trong 6 ngày gần nhất, 1 chờ duyệt, 1 đã duyệt chờ chi tiền & nhập kho |
@@ -68,4 +69,4 @@ Những lần drop DB và seed lại sau (khi 96 ảnh đã nằm sẵn trên R2
 .\scripts\seed-full.ps1 -Target 'db.example.org/ocs_review'
 ```
 
-4. Kiểm tra bằng [full-shop-check.sql](sql/full-shop-check.sql) ngay sau khi seed (trước khi mở PDF hợp đồng hoặc ghi giao dịch mới). Cả 26 dòng cần trả về `ok = true`.
+4. Kiểm tra bằng [full-shop-check.sql](sql/full-shop-check.sql) ngay sau khi seed (trước khi mở PDF hợp đồng hoặc ghi giao dịch mới). Cả 28 dòng cần trả về `ok = true`.
