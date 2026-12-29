@@ -1,34 +1,45 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Authorization.Infrastructure;
 using OCS.Api.Interfaces.Repositories;
 
 namespace OCS.Api.Authorization;
 
+public static class AuthorizationPolicies
+{
+    /// <summary>Có ít nhất một quyền của khu vực cửa hàng, bất kể tên vai trò.</summary>
+    public const string ShopAccess = "shop.access";
+}
+
 public sealed record PermissionRequirement(string Code) : IAuthorizationRequirement;
 
-public sealed class PermissionAuthorizationHandler(IAuthRepository authRepository)
-    : AuthorizationHandler<PermissionRequirement>
+public sealed record ShopAccessRequirement : IAuthorizationRequirement;
+
+/// <summary>Quyết định truy cập theo quyền đã gán cho vai trò; tên vai trò không tự mở quyền nào.</summary>
+public sealed class PermissionAuthorizationHandler(IAuthRepository authRepository) : IAuthorizationHandler
 {
-    protected override async Task HandleRequirementAsync(
-        AuthorizationHandlerContext context,
-        PermissionRequirement requirement)
+    // Một request thường kiểm tra nhiều quyền; handler có vòng đời theo request nên chỉ đọc một lần.
+    private readonly Dictionary<Guid, IReadOnlyList<string>> loaded = [];
+
+    public async Task HandleAsync(AuthorizationHandlerContext context)
     {
-        var roleRequirements = context.PendingRequirements.OfType<RolesAuthorizationRequirement>();
-        if (roleRequirements.Any(roleRequirement =>
-                !roleRequirement.AllowedRoles.Any(context.User.IsInRole)))
+        var requirements = context.PendingRequirements
+            .Where(requirement => requirement is PermissionRequirement or ShopAccessRequirement).ToArray();
+        if (requirements.Length == 0
+            || !Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId)) return;
+
+        if (!loaded.TryGetValue(accountId, out var permissions))
         {
-            return;
+            permissions = PermissionCatalog.Effective(
+                await authRepository.GetEffectivePermissionsAsync(accountId), context.User.IsInRole("Admin"));
+            loaded[accountId] = permissions;
         }
 
-        if (context.User.IsInRole("Admin"))
+        foreach (var requirement in requirements)
         {
-            context.Succeed(requirement);
-            return;
+            var granted = requirement is PermissionRequirement permission
+                ? permissions.Contains(permission.Code, StringComparer.Ordinal)
+                : permissions.Any(code => !PermissionCatalog.CustomerCodes.Contains(code));
+            if (granted) context.Succeed(requirement);
         }
-
-        if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId)) return;
-        var permissions = await authRepository.GetEffectivePermissionsAsync(accountId);
-        if (permissions.Contains(requirement.Code, StringComparer.Ordinal)) context.Succeed(requirement);
     }
 }

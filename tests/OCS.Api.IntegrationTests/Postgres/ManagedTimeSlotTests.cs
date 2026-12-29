@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
@@ -48,8 +49,8 @@ public sealed class ManagedTimeSlotTests
     }
 
     [Fact]
-    public void ControllerAllowsOnlyManagerAndAdmin() =>
-        Assert.Equal("Admin,Manager", typeof(ManagedTimeSlotsController).GetCustomAttribute<AuthorizeAttribute>()!.Roles);
+    public void ControllerRequiresTimeSlotPermission() =>
+        Assert.Equal(PermissionCatalog.TimeSlotsManage, typeof(ManagedTimeSlotsController).GetCustomAttribute<AuthorizeAttribute>()!.Policy);
 
     private static readonly string[] ConcurrentBookingPhones = ["0900000001", "0900000002"];
 

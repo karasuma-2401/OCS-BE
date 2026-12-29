@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.AspNetCore.TestHost;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
@@ -514,11 +515,11 @@ public sealed class BuyoutWorkflowTests
     }
 
     [Fact]
-    public void ReviewEndpointRequiresManagerOrAdminAndApprovalPermission()
+    public void ReviewEndpointRequiresApprovalPermission()
     {
         var method = typeof(BuyoutsController).GetMethod(nameof(BuyoutsController.Review))!;
         var attributes = method.GetCustomAttributes(typeof(AuthorizeAttribute), false).Cast<AuthorizeAttribute>().ToArray();
-        Assert.Contains(attributes, a => a.Roles == "Admin,Manager");
+        Assert.All(attributes, a => Assert.Null(a.Roles));
         Assert.Contains(attributes, a => a.Policy == "products.approve");
     }
 

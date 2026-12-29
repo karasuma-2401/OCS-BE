@@ -54,7 +54,10 @@ public static class PermissionCatalog
     public const string SettingsRead = "settings.read";
     public const string SettingsUpdate = "settings.update";
     public const string AuditLogsRead = "audit_logs.read";
-    public const string ContractDurationUpdate = "contracts.default-duration.update";
+    public const string ContractsRead = "contracts.read";
+    public const string ContractTemplatesManage = "contracts.template.manage";
+    public const string TimeSlotsManage = "appointments.slots.manage";
+    public const string LabelTemplateUpdate = "products.label-template.update";
 
     public static readonly IReadOnlyList<PermissionDefinition> All =
     [
@@ -103,40 +106,45 @@ public static class PermissionCatalog
         new(SettlementsRead, "Xem quyết toán", "Xem bảng kê và trạng thái giải ngân.", 39),
         new(SettlementsManage, "Quản lý quyết toán", "Duyệt, từ chối, điều chỉnh lệnh chi và ghi nhận giải ngân.", 40),
         new(ReportsRead, "Xem báo cáo tài chính", "Xem KPI, báo cáo doanh thu POS, hoa hồng ký gửi, lợi nhuận thu mua và xuất CSV.", 41),
-        new(SettingsRead, "Xem cấu hình hệ thống", "Xem các tham số vận hành của cửa hàng.", 42),
-        new(SettingsUpdate, "Sửa cấu hình hệ thống", "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.", 43),
+        new(SettingsRead, "Xem cấu hình tham số", "Xem các tham số vận hành của cửa hàng.", 42),
+        new(SettingsUpdate, "Sửa cấu hình tham số", "Cập nhật mặc định ký gửi, số khách mỗi khung giờ, hoa hồng, phí rút sớm, thời gian tự xác nhận và ngưỡng tự duyệt thu mua.", 43),
         new(AuditLogsRead, "Xem nhật ký quản trị", "Tra cứu lịch sử thay đổi quan trọng trong hệ thống.", 44),
         new(StoreInventory, "Quản lý hàng cửa hàng", "Nhập hàng trực tiếp, xem và sửa giá vốn, ghi giảm.", 45),
         new(CatalogsManage, "Quản lý danh mục", "Hiển thị tab danh mục; thêm và sửa danh mục, thương hiệu, kích thước, chất liệu.", 46),
         new(SettlementsCreate, "Lập lệnh chi", "Lập lệnh chi chờ duyệt cho hợp đồng đã kết thúc; không gồm duyệt và giải ngân.", 47),
-        new(ContractDurationUpdate, "Sửa thời hạn ký gửi mặc định", "Đổi số ngày điền sẵn khi lập hợp đồng ký gửi; hợp đồng đã tạo không thay đổi.", 48),
-        new(StockCount, "Kiểm kê kho", "Quét và đối chiếu hàng đang ở cửa hàng; không tự thay đổi tồn kho.", 49)
+        new(StockCount, "Kiểm kê kho", "Quét và đối chiếu hàng đang ở cửa hàng; không tự thay đổi tồn kho.", 49),
+        new(ContractsRead, "Xem danh sách hợp đồng", "Tra cứu mọi hợp đồng ký gửi trong mục Quản lý hợp đồng.", 50),
+        new(ContractTemplatesManage, "Quản lý mẫu hợp đồng", "Tạo, sửa, áp dụng và xóa mẫu hợp đồng cùng các trường thông tin.", 51),
+        new(TimeSlotsManage, "Quản lý khung giờ hẹn", "Thêm khung giờ, đổi số khách tối đa và ngừng áp dụng khung giờ.", 52),
+        new(LabelTemplateUpdate, "Sửa mẫu tem mã vạch", "Đổi khổ giấy và nội dung in trên tem mã vạch.", 53)
     ];
 
-    public static readonly IReadOnlySet<string> AdminOnly = new HashSet<string>(StringComparer.Ordinal)
+    /// <summary>Quyền khách hàng dùng cho dữ liệu của chính mình; mọi quyền còn lại thuộc khu vực cửa hàng.</summary>
+    public static readonly IReadOnlySet<string> CustomerCodes = new HashSet<string>(StringComparer.Ordinal)
     {
-        ManagePermissions, AccountsRoles, AccountsHistory, AccountsResetPassword, ScreenSettings,
-        SettingsRead, SettingsUpdate, AuditLogsRead
+        AppointmentsCreate, AppointmentsOwnRead, AppointmentsOwnCancel
     };
 
+    /// <summary>Quyền luôn có hiệu lực với Admin để hệ thống không bao giờ mất người quản trị.</summary>
     public static readonly IReadOnlySet<string> RequiredAdminCodes = new HashSet<string>(StringComparer.Ordinal)
     {
         ManagePermissions, ScreenSettings, AccountsRead, AccountsRoles, ScreenAccounts,
         IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage,
-        ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead, ContractDurationUpdate
+        ScreenReports, ReportsRead, SettingsRead, SettingsUpdate, AuditLogsRead
     };
 
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultRolePermissions =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
-            ["Admin"] = [.. RequiredAdminCodes, CatalogsManage, StoreInventory, StockCount, ScreenInventory, ProductsRead, ProductsOffer, ProductsLocation, ProductsPrice],
+            ["Admin"] = [.. RequiredAdminCodes, ContractsRead, ContractTemplatesManage, TimeSlotsManage, LabelTemplateUpdate, CatalogsManage, StoreInventory, StockCount, ScreenInventory, ProductsRead, ProductsOffer, ProductsLocation, ProductsPrice],
             ["Manager"] =
             [
                 WithdrawalRead, WithdrawalApprove, WithdrawalPayment, WithdrawalHandover, CustomersRead, CustomersUpdate, AccountsCreate, AccountsRead, AccountsUpdate, AccountsStatus,
                 AppointmentsStaffRead, AppointmentsStaffUpdate, AppointmentsStaffReception,
                 CatalogsManage, StoreInventory, StockCount, ProductsCreate, ProductsRead, ProductsApprove, ProductsOffer, ProductsLocation, ProductsLocationsManage, ProductsPrice, ExpiryRead, ExpiryReturn, ExpiryDonate, ExpiryMarkUnclaimed, ScreenPos, ScreenInventory, ScreenConsignment, ScreenCustomers,
                 ScreenSettlement, ScreenReports, ScreenAccounts,
-                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage, ReportsRead, ContractDurationUpdate
+                IncidentsRead, IncidentsCreate, IncidentsReview, SettlementsRead, SettlementsCreate, SettlementsManage, ReportsRead,
+                ContractsRead, ContractTemplatesManage, TimeSlotsManage, LabelTemplateUpdate, ScreenSettings, SettingsRead, SettingsUpdate
             ],
             ["Staff"] =
             [
@@ -145,7 +153,7 @@ public static class PermissionCatalog
                 ScreenConsignment, ScreenCustomers, ScreenSettlement, ScreenReports,
                 IncidentsRead, IncidentsCreate, SettlementsRead, SettlementsCreate
             ],
-            ["Customer"] = [AppointmentsCreate, AppointmentsOwnRead, AppointmentsOwnCancel]
+            ["Customer"] = [.. CustomerCodes]
         };
 
     public static IReadOnlyList<string> DefaultsFor(string roleCode) =>
@@ -154,21 +162,9 @@ public static class PermissionCatalog
     public static readonly IReadOnlySet<string> KnownCodes = All.Select(item => item.Code)
         .ToHashSet(StringComparer.Ordinal);
 
-    public static bool CanAssign(string roleCode, string permissionCode) => KnownCodes.Contains(permissionCode) && (roleCode switch
-    {
-        "Admin" => permissionCode != AppointmentsCreate
-            && !permissionCode.StartsWith("appointments.own.", StringComparison.Ordinal),
-        "Customer" => permissionCode is AppointmentsCreate or AppointmentsOwnRead or AppointmentsOwnCancel,
-        "Manager" => !permissionCode.StartsWith("appointments.own.", StringComparison.Ordinal)
-            && permissionCode != AppointmentsCreate && !AdminOnly.Contains(permissionCode),
-        "Staff" => !permissionCode.StartsWith("appointments.own.", StringComparison.Ordinal)
-            && permissionCode != AppointmentsCreate && !AdminOnly.Contains(permissionCode)
-            && !permissionCode.StartsWith("accounts.", StringComparison.Ordinal)
-            && permissionCode != IncidentsReview && permissionCode != SettlementsManage
-            && permissionCode != ReportsRead && permissionCode != ContractDurationUpdate
-            && permissionCode != ScreenAccounts && permissionCode != ExpiryMarkUnclaimed,
-        _ => false
-    });
+    /// <summary>Quyền thực tế của tài khoản: quyền đã gán, cộng quyền quản trị cốt lõi nếu là Admin.</summary>
+    public static List<string> Effective(IEnumerable<string> granted, bool isAdmin) =>
+        (isAdmin ? granted.Concat(RequiredAdminCodes) : granted).Distinct(StringComparer.Ordinal).ToList();
 
     public static Guid IdFor(int number) => Guid.Parse($"30000000-0000-0000-0000-{number:000000000000}");
 }

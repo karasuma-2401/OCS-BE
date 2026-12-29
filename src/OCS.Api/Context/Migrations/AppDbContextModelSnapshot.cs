@@ -2347,14 +2347,14 @@ namespace OCS.Api.Context.Migrations
                             Id = new Guid("30000000-0000-0000-0000-000000000042"),
                             Code = "settings.read",
                             Description = "Xem các tham số vận hành của cửa hàng.",
-                            Name = "Xem cấu hình hệ thống"
+                            Name = "Xem cấu hình tham số"
                         },
                         new
                         {
                             Id = new Guid("30000000-0000-0000-0000-000000000043"),
                             Code = "settings.update",
-                            Description = "Cập nhật thời hạn ký gửi, hoa hồng theo hạng, phí rút sớm và thời gian Auto-confirm.",
-                            Name = "Sửa cấu hình hệ thống"
+                            Description = "Cập nhật mặc định ký gửi, số khách mỗi khung giờ, hoa hồng, phí rút sớm, thời gian tự xác nhận và ngưỡng tự duyệt thu mua.",
+                            Name = "Sửa cấu hình tham số"
                         },
                         new
                         {
@@ -2386,17 +2386,38 @@ namespace OCS.Api.Context.Migrations
                         },
                         new
                         {
-                            Id = new Guid("30000000-0000-0000-0000-000000000048"),
-                            Code = "contracts.default-duration.update",
-                            Description = "Đổi số ngày điền sẵn khi lập hợp đồng ký gửi; hợp đồng đã tạo không thay đổi.",
-                            Name = "Sửa thời hạn ký gửi mặc định"
-                        },
-                        new
-                        {
                             Id = new Guid("30000000-0000-0000-0000-000000000049"),
                             Code = "products.stock-count",
                             Description = "Quét và đối chiếu hàng đang ở cửa hàng; không tự thay đổi tồn kho.",
                             Name = "Kiểm kê kho"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000050"),
+                            Code = "contracts.read",
+                            Description = "Tra cứu mọi hợp đồng ký gửi trong mục Quản lý hợp đồng.",
+                            Name = "Xem danh sách hợp đồng"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000051"),
+                            Code = "contracts.template.manage",
+                            Description = "Tạo, sửa, áp dụng và xóa mẫu hợp đồng cùng các trường thông tin.",
+                            Name = "Quản lý mẫu hợp đồng"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000052"),
+                            Code = "appointments.slots.manage",
+                            Description = "Thêm khung giờ, đổi số khách tối đa và ngừng áp dụng khung giờ.",
+                            Name = "Quản lý khung giờ hẹn"
+                        },
+                        new
+                        {
+                            Id = new Guid("30000000-0000-0000-0000-000000000053"),
+                            Code = "products.label-template.update",
+                            Description = "Đổi khổ giấy và nội dung in trên tem mã vạch.",
+                            Name = "Sửa mẫu tem mã vạch"
                         });
                 });
 
@@ -2763,51 +2784,6 @@ namespace OCS.Api.Context.Migrations
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000048")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000048")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000039")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
-                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
-                        },
-                        new
-                        {
-                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000004")
                         },
                         new
@@ -2853,6 +2829,11 @@ namespace OCS.Api.Context.Migrations
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000040")
                         },
                         new
@@ -2883,12 +2864,37 @@ namespace OCS.Api.Context.Migrations
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000050")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000051")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000052")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000053")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000046")
                         },
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000045")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000003"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
                         },
                         new
                         {
@@ -2989,6 +2995,11 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000045")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
                         },
                         new
                         {
@@ -3103,12 +3114,52 @@ namespace OCS.Api.Context.Migrations
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000040")
                         },
                         new
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000041")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000050")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000051")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000052")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000053")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000021")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000042")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000001"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000043")
                         },
                         new
                         {
@@ -3159,6 +3210,11 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000046")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000049")
                         },
                         new
                         {
@@ -3234,6 +3290,16 @@ namespace OCS.Api.Context.Migrations
                         {
                             RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
                             PermissionId = new Guid("30000000-0000-0000-0000-000000000037")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000039")
+                        },
+                        new
+                        {
+                            RoleId = new Guid("20000000-0000-0000-0000-000000000002"),
+                            PermissionId = new Guid("30000000-0000-0000-0000-000000000047")
                         },
                         new
                         {

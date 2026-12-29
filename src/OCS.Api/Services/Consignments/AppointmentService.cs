@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
@@ -157,6 +158,13 @@ public sealed class AppointmentService(
             unitOfWork.NotificationRepository.Add(customerNotification);
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation, ConstraintName: "FK_Appointments_CustomerProfiles_CustomerId" })
+        {
+            // Vai trò nào cũng có thể được cấp quyền đặt lịch, nhưng lịch hẹn phải gắn với hồ sơ khách hàng.
+            await unitOfWork.RollbackTransactionAsync(cancellationToken);
+            return Result.Failure<AppointmentDto>(
+                ApplicationError.Conflict("CUSTOMER_PROFILE_REQUIRED", "Tài khoản này không có hồ sơ khách hàng nên không đặt lịch được."));
         }
         catch
         {

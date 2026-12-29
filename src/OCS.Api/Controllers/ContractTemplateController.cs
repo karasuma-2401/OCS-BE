@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OCS.Api.Authorization;
 using OCS.Api.Extensions;
 using OCS.Api.Interfaces.Services;
 using OCS.Api.Models.Contracts;
@@ -11,7 +12,7 @@ namespace OCS.Api.Controllers;
 /// <summary>Quản lý mẫu PDF hợp đồng của cửa hàng.</summary>
 [ApiController]
 [Route("api/contract-template")]
-[Authorize(Roles = "Admin,Manager")]
+[Authorize(Policy = PermissionCatalog.ContractTemplatesManage)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ContractTemplateController(IContractTemplateService templates) : ControllerBase
 {

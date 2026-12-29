@@ -6,13 +6,15 @@ using OCS.Api.Context;
 using OCS.Api.Entities;
 using Microsoft.EntityFrameworkCore;
 using OCS.Api.Consts;
+using OCS.Api.Extensions;
+using OCS.Api.Models.Contracts;
 
 namespace OCS.Api.Controllers;
 
 /// <summary>Xem tài liệu hợp đồng của quản lý hoặc nhân viên tiếp nhận.</summary>
 [ApiController]
 [Route("api/contracts")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ContractPdfController(
     IContractService contracts,
@@ -22,9 +24,23 @@ public sealed class ContractPdfController(
     private async Task<bool> CanReadContractDocumentsAsync()
     {
         if (authorization is null) return true;
-        return (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded
+        return (await authorization.AuthorizeAsync(User, PermissionCatalog.ContractsRead)).Succeeded
+            || (await authorization.AuthorizeAsync(User, PermissionCatalog.ProductsRead)).Succeeded
             || (await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded
             || (await authorization.AuthorizeAsync(User, PermissionCatalog.SettlementsRead)).Succeeded;
+    }
+
+    /// <summary>Lấy thông tin chi tiết hợp đồng để hiển thị và in ấn trên giao diện web.</summary>
+    [HttpGet("{id}/detail")]
+    [ProducesResponseType(typeof(ContractDetailDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDetail(string id, CancellationToken cancellationToken)
+    {
+        if (authorization is not null
+            && !(await authorization.AuthorizeAsync(User, PermissionCatalog.ContractsRead)).Succeeded
+            && !(await authorization.AuthorizeAsync(User, PermissionCatalog.AppointmentsStaffReception)).Succeeded)
+            return Forbid();
+        return (await contracts.GetDetailAsync(id, cancellationToken)).ToActionResult(this);
     }
 
     /// <summary>Dữ liệu để hiển thị hợp đồng trên web.</summary>

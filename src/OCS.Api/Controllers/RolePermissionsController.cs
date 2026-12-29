@@ -1,21 +1,24 @@
+using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Context;
 using OCS.Api.Entities;
-using OCS.Api.Authorization;
+using OCS.Api.Interfaces.Repositories;
 using OCS.Api.Models.Authorization;
 
 namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api")]
-[Authorize(Roles = "Admin")]
-public sealed class RolePermissionsController(AppDbContext dbContext) : ControllerBase
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
+public sealed class RolePermissionsController(AppDbContext dbContext, IAuthRepository authRepository) : ControllerBase
 {
-    private static readonly string[] RoleCodes = ["Admin", "Manager", "Staff", "Customer"];
-
     [HttpGet("permissions")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
     public async Task<ActionResult<IReadOnlyList<PermissionDto>>> GetPermissions(CancellationToken cancellationToken)
     {
         var permissions = await dbContext.Permissions
@@ -27,12 +30,11 @@ public sealed class RolePermissionsController(AppDbContext dbContext) : Controll
             permission.Code,
             permission.Name,
             permission.Description,
-            PermissionCatalog.RequiredAdminCodes.Contains(permission.Code),
-            RoleCodes
-                .Where(roleCode => PermissionCatalog.CanAssign(roleCode, permission.Code)).ToArray())).ToArray());
+            PermissionCatalog.RequiredAdminCodes.Contains(permission.Code))).ToArray());
     }
 
     [HttpGet("roles")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
     public async Task<ActionResult<IReadOnlyList<RolePermissionsDto>>> GetRoles(CancellationToken cancellationToken)
     {
         var roles = await dbContext.Roles
@@ -54,7 +56,52 @@ public sealed class RolePermissionsController(AppDbContext dbContext) : Controll
                 role.Code == "Admin")).ToArray());
     }
 
+    /// <summary>Danh sách vai trò nhân viên để lọc và gán tài khoản.</summary>
+    [HttpGet("roles/options")]
+    [Authorize(Policy = PermissionCatalog.AccountsRead)]
+    public async Task<ActionResult<IReadOnlyList<RoleOptionDto>>> GetRoleOptions(CancellationToken cancellationToken) =>
+        Ok(await dbContext.Roles.AsNoTracking().Where(role => role.Id != Role.CustomerRoleId)
+            .OrderBy(role => role.Name).Select(role => new RoleOptionDto(role.Code, role.Name)).ToListAsync(cancellationToken));
+
+    /// <summary>Tạo vai trò mới, chưa có quyền nào.</summary>
+    [HttpPost("roles")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
+    public async Task<IActionResult> CreateRole([FromBody] CreateRoleRequest request, CancellationToken cancellationToken)
+    {
+        var name = Regex.Replace(request.Name?.Trim() ?? string.Empty, @"\s+", " ");
+        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        var code = RoleCode.FromName(name);
+        if (code.Length == 0 || name.Length > 100 || description?.Length > 500)
+            return BadRequest(new ProblemDetails { Title = "Tên vai trò cần có chữ hoặc số và tối đa 100 ký tự; mô tả tối đa 500 ký tự." });
+
+        var existing = await dbContext.Roles.AsNoTracking().Select(role => new { role.Code, role.Name }).ToListAsync(cancellationToken);
+        if (existing.Any(role => string.Equals(role.Name, name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role.Code, code, StringComparison.OrdinalIgnoreCase)))
+            return DuplicateRole();
+
+        var created = new Role { Code = code, Name = name, Description = description };
+        dbContext.Roles.Add(created);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return DuplicateRole();
+        }
+
+        return StatusCode(StatusCodes.Status201Created,
+            new RolePermissionsDto(created.Id, created.Code, created.Name, created.Description, [], false));
+    }
+
+    private ConflictObjectResult DuplicateRole() => Conflict(new ProblemDetails
+    {
+        Status = StatusCodes.Status409Conflict,
+        Title = "Đã có vai trò trùng tên này. Vui lòng chọn tên khác."
+    });
+
     [HttpPut("roles/{roleId:guid}/permissions")]
+    [Authorize(Policy = PermissionCatalog.ManagePermissions)]
     public async Task<IActionResult> ReplaceRolePermissions(
         Guid roleId,
         [FromBody] ReplaceRolePermissionsRequest request,
@@ -109,9 +156,29 @@ public sealed class RolePermissionsController(AppDbContext dbContext) : Controll
             });
         }
 
-        if (codes.Any(code => !PermissionCatalog.CanAssign(role.Code, code)))
+        // Người được ủy quyền phân quyền không thể tự nâng quyền qua vai trò khác.
+        if (!User.IsInRole("Admin"))
         {
-            return BadRequest(new ProblemDetails { Title = "Vai trò này không được gán một hoặc nhiều quyền đã chọn." });
+            if (role.Id == Role.AdminRoleId)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Chỉ Admin được sửa quyền của vai trò Admin."
+                });
+            }
+
+            var held = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var requesterId)
+                ? await authRepository.GetEffectivePermissionsAsync(requesterId, cancellationToken) : [];
+            if (codes.Except(role.RolePermissions.Select(item => item.Permission.Code), StringComparer.Ordinal)
+                .Except(held, StringComparer.Ordinal).Any())
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Bạn chỉ được cấp những quyền mà chính bạn đang có."
+                });
+            }
         }
 
         if (role.Code == "Admin" && PermissionCatalog.RequiredAdminCodes.Any(code => !codes.Contains(code, StringComparer.Ordinal)))

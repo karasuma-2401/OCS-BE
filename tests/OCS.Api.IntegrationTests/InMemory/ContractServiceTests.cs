@@ -423,11 +423,11 @@ public sealed class ContractServiceTests
     }
 
     [Fact]
-    public void ContractControllerRequiresInternalRoleAndReceptionPermission()
+    public void ContractControllerRequiresShopAccessAndReceptionPermission()
     {
         var attributes = typeof(ContractsController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().ToArray();
         Assert.Contains(attributes, x => x.Policy == PermissionCatalog.AppointmentsStaffReception);
-        Assert.Contains(attributes, x => x.Roles == "Admin,Manager,Staff");
+        Assert.Contains(attributes, x => x.Policy == AuthorizationPolicies.ShopAccess);
         var update = typeof(ContractsController).GetMethod(nameof(ContractsController.UpdateCustomer))!;
         Assert.Contains(update.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>(), x => x.Policy == PermissionCatalog.CustomersUpdate);
     }

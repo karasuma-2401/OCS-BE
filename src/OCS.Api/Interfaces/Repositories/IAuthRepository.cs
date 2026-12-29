@@ -45,5 +45,8 @@ public interface IAuthRepository
     Task<AuthSession?> GetSessionByIdAsync(Guid sessionId, CancellationToken cancellationToken = default);
     Task<List<string>> GetEffectivePermissionsAsync(Guid accountId, CancellationToken cancellationToken = default) =>
         Task.FromResult(new List<string>());
+    Task<List<Role>> GetRolesAsync(CancellationToken cancellationToken = default) => Task.FromResult(new List<Role>());
+    Task<List<string>> GetRolePermissionCodesAsync(IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new List<string>());
     void AddSession(AuthSession session);
 }

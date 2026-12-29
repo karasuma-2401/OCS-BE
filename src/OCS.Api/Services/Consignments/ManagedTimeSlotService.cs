@@ -26,7 +26,7 @@ public sealed class ManagedTimeSlotService(AppDbContext db) : IManagedTimeSlotSe
 
     private async Task<Result<ManagedTimeSlotResponse>> SaveAsync(Guid? id, SaveManagedTimeSlotRequest request, CancellationToken cancellationToken)
     {
-        if (request.EndTime <= request.StartTime || request.MaxCustomers is < 1 or > 200 ||
+        if (request.EndTime <= request.StartTime || request.MaxCustomers is < SystemParameterKeys.MinAppointmentSlotMaxCustomers or > SystemParameterKeys.MaxAppointmentSlotMaxCustomers ||
             request.StartTime.Second != 0 || request.EndTime.Second != 0 || request.StartTime.Millisecond != 0 || request.EndTime.Millisecond != 0)
             return Result.Failure<ManagedTimeSlotResponse>(ApplicationError.Validation("TIME_SLOT.INVALID", "Giờ kết thúc phải sau giờ bắt đầu; số khách từ 1 đến 200."));
         await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(cancellationToken) : null;

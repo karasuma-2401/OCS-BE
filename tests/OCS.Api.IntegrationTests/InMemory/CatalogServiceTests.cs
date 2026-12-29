@@ -25,14 +25,11 @@ public sealed class CatalogServiceTests
             .Cast<AuthorizeAttribute>(), attribute => attribute.Policy == PermissionCatalog.CatalogsManage);
 
     [Fact]
-    public void EveryInternalRoleManagesCatalogsAndCustomersCannot()
+    public void EveryInternalRoleManagesCatalogsByDefaultAndCustomersDoNot()
     {
         foreach (var role in new[] { "Admin", "Manager", "Staff" })
-        {
             Assert.Contains(PermissionCatalog.CatalogsManage, PermissionCatalog.DefaultsFor(role));
-            Assert.True(PermissionCatalog.CanAssign(role, PermissionCatalog.CatalogsManage));
-        }
-        Assert.False(PermissionCatalog.CanAssign("Customer", PermissionCatalog.CatalogsManage));
+        Assert.DoesNotContain(PermissionCatalog.CatalogsManage, PermissionCatalog.DefaultsFor("Customer"));
     }
 
     [Theory]

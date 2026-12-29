@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/inventory")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class InventoryController(InventoryService inventory, IAuthorizationService authorization) : ControllerBase
 {

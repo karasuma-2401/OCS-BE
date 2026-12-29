@@ -10,7 +10,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/settlements")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class SettlementsController(SettlementService settlements) : ControllerBase
 {
@@ -54,37 +54,31 @@ public sealed class SettlementsController(SettlementService settlements) : Contr
     }
 
     [HttpPost("payouts/{id:guid}/approve")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> Approve(Guid id, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.ApproveAsync(id, actor, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("payouts/{id:guid}/reject")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> Reject(Guid id, RejectPayoutRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.RejectAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPut("payouts/{id:guid}/payment")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> UpdatePayment(Guid id, UpdatePayoutPaymentRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.UpdatePaymentAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPut("payouts/{id:guid}/service-fee")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> UpdateServiceFee(Guid id, UpdatePayoutServiceFeeRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.UpdateServiceFeeAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("payouts/{id:guid}/transfer")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> Transfer(Guid id, RecordPayoutTransferRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.RecordTransferAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();
 
     [HttpPost("payouts/{id:guid}/resolve-dispute")]
-    [Authorize(Roles = "Admin,Manager")]
     [Authorize(Policy = PermissionCatalog.SettlementsManage)]
     public async Task<IActionResult> ResolveDispute(Guid id, [FromBody] ResolvePayoutDisputeRequest request, CancellationToken ct) =>
         Actor() is Guid actor ? (await settlements.ResolveDisputeAsync(id, actor, request, ct)).ToActionResult(this) : Unauthorized();

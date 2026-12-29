@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Common;
 using OCS.Api.Consts;
 using OCS.Api.Entities;
@@ -49,14 +50,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 return Result.Failure<bool>(ApplicationError.Unauthorized(
                     "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
             }
-            if (!requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId))
-            {
-                await unitOfWork.RollbackTransactionAsync(cancellationToken);
-                return Result.Failure<bool>(ApplicationError.Forbidden(
-                    "ACCOUNT.FORBIDDEN", "Chỉ Admin được đặt lại mật khẩu tài khoản khác."));
-            }
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account is null)
+            if (account is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<bool>(ApplicationError.NotFound(
@@ -67,6 +62,11 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<bool>(ApplicationError.Conflict(
                     "ACCOUNT.PROTECTED_ADMIN", "Không thể đặt lại mật khẩu Admin gốc."));
+            }
+            if (!await CoversPermissionsOfAsync(requester, account, cancellationToken))
+            {
+                await unitOfWork.RollbackTransactionAsync(cancellationToken);
+                return Result.Failure<bool>(PrivilegeExceeded());
             }
             if (request.UseDefaultPassword && account.AccountType != AccountType.Internal)
             {
@@ -121,9 +121,6 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         if (requester is null || requester.Status != AccountStatus.Active || requester.EmailVerifiedAt is null)
             return Result.Failure<PagedResponse<AccountAuditLogDto>>(ApplicationError.Unauthorized(
                 "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
-        if (!requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId))
-            return Result.Failure<PagedResponse<AccountAuditLogDto>>(ApplicationError.Forbidden(
-                "ACCOUNT.FORBIDDEN", "Chỉ Admin được xem lịch sử tài khoản."));
         if (accountId.HasValue && await unitOfWork.AuthRepository.GetByIdAsync(accountId.Value, cancellationToken) is null)
             return Result.Failure<PagedResponse<AccountAuditLogDto>>(ApplicationError.NotFound(
                 "ACCOUNT.NOT_FOUND", "Không tìm thấy tài khoản."));
@@ -162,19 +159,18 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 return Result.Failure<AccountSummaryDto>(ApplicationError.Unauthorized(
                     "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
             }
-            if (!requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId))
-            {
-                await unitOfWork.RollbackTransactionAsync(cancellationToken);
-                return Result.Failure<AccountSummaryDto>(ApplicationError.Forbidden(
-                    "ACCOUNT.FORBIDDEN", "Chỉ Admin được sửa thông tin tài khoản."));
-            }
 
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account is null)
+            if (account is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(ApplicationError.NotFound(
                     "ACCOUNT.NOT_FOUND", "Không tìm thấy tài khoản."));
+            }
+            if (!await CoversPermissionsOfAsync(requester, account, cancellationToken))
+            {
+                await unitOfWork.RollbackTransactionAsync(cancellationToken);
+                return Result.Failure<AccountSummaryDto>(PrivilegeExceeded());
             }
             if (account.AccountType == AccountType.Internal && string.IsNullOrWhiteSpace(username)
                 || account.AccountType == AccountType.Customer && !string.IsNullOrEmpty(username))
@@ -243,25 +239,19 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         }
     }
 
-    public Task<Result<AccountSummaryDto>> CreateInternalAccountAsync(Guid requesterAccountId,
+    public async Task<Result<AccountSummaryDto>> CreateInternalAccountAsync(Guid requesterAccountId,
         CreateInternalAccountRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var roleId = request.Role?.Trim().ToUpperInvariant() switch
-        {
-            "ADMIN" => Role.AdminRoleId,
-            "MANAGER" => Role.ManagerRoleId,
-            "STAFF" => Role.StaffRoleId,
-            _ => Guid.Empty
-        };
-        if (roleId == Guid.Empty)
-            return Task.FromResult(Result.Failure<AccountSummaryDto>(
-                ApplicationError.Validation("ACCOUNT.INVALID_ROLES", "Vai trò phải là Admin, Manager hoặc Staff.")));
+        var role = FindInternalRole(await unitOfWork.AuthRepository.GetRolesAsync(cancellationToken), request.Role);
+        if (role is null)
+            return Result.Failure<AccountSummaryDto>(
+                ApplicationError.Validation("ACCOUNT.INVALID_ROLES", "Vai trò không tồn tại hoặc không dành cho nhân viên."));
 
         var staffRequest = new CreateStaffAccountRequest(request.FullName, request.Email,
             request.PhoneNumber, request.Username, request.Password, request.JobTitle, request.HiredOn,
             request.UseDefaultPassword);
-        return CreateInternalCoreAsync(requesterAccountId, staffRequest, roleId, true, cancellationToken);
+        return await CreateInternalCoreAsync(requesterAccountId, staffRequest, role, cancellationToken);
     }
 
     public async Task<Result<AccountSummaryDto>> ChangeStatusAsync(Guid requesterAccountId,
@@ -289,17 +279,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 return Result.Failure<AccountSummaryDto>(ApplicationError.Unauthorized(
                     "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
             }
-            var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-            var isManager = requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId);
-            if (!isAdmin && !isManager)
-            {
-                await unitOfWork.RollbackTransactionAsync(cancellationToken);
-                return Result.Failure<AccountSummaryDto>(ApplicationError.Forbidden(
-                    "ACCOUNT.FORBIDDEN", "Bạn không có quyền thay đổi trạng thái tài khoản."));
-            }
-
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account is null || (!isAdmin && !IsStaffOnly(account)))
+            if (account is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(ApplicationError.NotFound(
@@ -360,12 +341,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         if (requester is null || requester.Status != AccountStatus.Active || requester.EmailVerifiedAt is null)
             return Result.Failure<EmployeeProfileDto>(ApplicationError.Unauthorized(
                 "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
-        var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-        if (!isAdmin && !requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId))
-            return Result.Failure<EmployeeProfileDto>(ApplicationError.Forbidden(
-                "ACCOUNT.FORBIDDEN", "Bạn không có quyền xem nhân viên."));
         var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-        if (account?.EmployeeProfile is null || (!isAdmin && !IsStaffOnly(account)))
+        if (account?.EmployeeProfile is null || !CanManage(requester, account))
             return Result.Failure<EmployeeProfileDto>(ApplicationError.NotFound(
                 "ACCOUNT.NOT_FOUND", "Không tìm thấy nhân viên."));
         return Result.Success(MapEmployeeProfile(account));
@@ -391,15 +368,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 return Result.Failure<EmployeeProfileDto>(ApplicationError.Unauthorized(
                     "ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
             }
-            var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-            if (!isAdmin && !requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId))
-            {
-                await unitOfWork.RollbackTransactionAsync(cancellationToken);
-                return Result.Failure<EmployeeProfileDto>(ApplicationError.Forbidden(
-                    "ACCOUNT.FORBIDDEN", "Bạn không có quyền sửa nhân viên."));
-            }
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account?.EmployeeProfile is null || (!isAdmin && !IsStaffOnly(account)))
+            if (account?.EmployeeProfile is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<EmployeeProfileDto>(ApplicationError.NotFound(
@@ -447,22 +417,14 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Validation("ACCOUNT.INVALID_ROLES", "Cần chọn ít nhất một vai trò."));
         }
 
-        var roleIds = new HashSet<Guid>();
-        foreach (var code in request.Roles)
+        var knownRoles = await unitOfWork.AuthRepository.GetRolesAsync(cancellationToken);
+        var roles = request.Roles.Select(code => FindInternalRole(knownRoles, code)).OfType<Role>().DistinctBy(role => role.Id).ToList();
+        if (roles.Count != request.Roles.Count)
         {
-            var roleId = code.Trim().ToUpperInvariant() switch
-            {
-                "ADMIN" => Role.AdminRoleId,
-                "MANAGER" => Role.ManagerRoleId,
-                "STAFF" => Role.StaffRoleId,
-                _ => Guid.Empty
-            };
-            if (roleId == Guid.Empty || !roleIds.Add(roleId))
-            {
-                return Result.Failure<AccountSummaryDto>(
-                    ApplicationError.Validation("ACCOUNT.INVALID_ROLES", "Vai trò không hợp lệ hoặc bị lặp."));
-            }
+            return Result.Failure<AccountSummaryDto>(
+                ApplicationError.Validation("ACCOUNT.INVALID_ROLES", "Vai trò không hợp lệ hoặc bị lặp."));
         }
+        var roleIds = roles.Select(role => role.Id).ToHashSet();
 
         await unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -472,8 +434,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             await unitOfWork.AuthRepository.LockAccountAsync(accountId, cancellationToken);
             var requester = await unitOfWork.AuthRepository.GetByIdAsync(requesterAccountId, cancellationToken);
             if (requester is null || requester.Status != AccountStatus.Active
-                || requester.EmailVerifiedAt is null
-                || !requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId))
+                || requester.EmailVerifiedAt is null)
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(
@@ -481,7 +442,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             }
 
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account is null)
+            if (account is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(
@@ -491,7 +452,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(
-                    ApplicationError.Conflict("ACCOUNT.ROLE_TYPE_MISMATCH", "Chỉ tài khoản nội bộ được gán vai trò Admin, Manager hoặc Staff."));
+                    ApplicationError.Conflict("ACCOUNT.ROLE_TYPE_MISMATCH", "Chỉ tài khoản nội bộ được gán vai trò của cửa hàng."));
             }
             if (IsRootAdmin(account))
             {
@@ -506,6 +467,11 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 await unitOfWork.CommitTransactionAsync(cancellationToken);
                 return Result.Success(MapToSummary(account));
             }
+            if (!await CanGrantAsync(requester, roleIds.Except(currentRoleIds).ToArray(), cancellationToken))
+            {
+                await unitOfWork.RollbackTransactionAsync(cancellationToken);
+                return Result.Failure<AccountSummaryDto>(PrivilegeExceeded());
+            }
             if (currentRoleIds.Contains(Role.AdminRoleId) && !roleIds.Contains(Role.AdminRoleId)
                 && account.Status == AccountStatus.Active && account.EmailVerifiedAt is not null
                 && await unitOfWork.AuthRepository.CountActiveAdminsAsync(cancellationToken) <= 1)
@@ -519,7 +485,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await unitOfWork.AuthRepository.RevokeSessionsAsync(accountId, DateTimeOffset.UtcNow, cancellationToken);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
-            return Result.Success(MapToSummary(account));
+            return Result.Success(MapToSummary(account) with { Roles = roles.Select(role => role.Code).ToList() });
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -554,14 +520,6 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Unauthorized("ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
         }
 
-        var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-        var isManager = requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId);
-        if (!isAdmin && !isManager)
-        {
-            return Result.Failure<AccountSummaryDto>(
-                ApplicationError.Forbidden("ACCOUNT.FORBIDDEN", "Bạn không có quyền thay đổi trạng thái tài khoản."));
-        }
-
         if (requesterAccountId == accountId)
         {
             return Result.Failure<AccountSummaryDto>(
@@ -575,7 +533,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             await unitOfWork.AuthRepository.LockRoleAsync(Role.AdminRoleId, cancellationToken);
             await unitOfWork.AuthRepository.LockAccountAsync(accountId, cancellationToken);
             var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-            if (account is null || (!isAdmin && !IsStaffOnly(account)))
+            if (account is null || !CanManage(requester, account))
             {
                 await unitOfWork.RollbackTransactionAsync(cancellationToken);
                 return Result.Failure<AccountSummaryDto>(
@@ -644,13 +602,13 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         Guid requesterAccountId,
         CreateStaffAccountRequest request,
         CancellationToken cancellationToken = default) =>
-        CreateInternalCoreAsync(requesterAccountId, request, Role.StaffRoleId, false, cancellationToken);
+        CreateInternalCoreAsync(requesterAccountId, request,
+            new Role { Id = Role.StaffRoleId, Code = "Staff" }, cancellationToken);
 
     private async Task<Result<AccountSummaryDto>> CreateInternalCoreAsync(
         Guid requesterAccountId,
         CreateStaffAccountRequest request,
-        Guid roleId,
-        bool adminRequired,
+        Role role,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -662,11 +620,15 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Unauthorized("ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
         }
 
-        if (!requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId)
-            && (adminRequired || !requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId)))
+        // Ai được tạo tài khoản đều tạo được Staff; vai trò khác cần quyền gán vai trò.
+        if (role.Id != Role.StaffRoleId && !IsAdmin(requester))
         {
-            return Result.Failure<AccountSummaryDto>(
-                ApplicationError.Forbidden("ACCOUNT.FORBIDDEN", "Bạn không có quyền tạo tài khoản nhân viên."));
+            var held = await unitOfWork.AuthRepository.GetEffectivePermissionsAsync(requesterAccountId, cancellationToken);
+            if (!held.Contains(PermissionCatalog.AccountsRoles, StringComparer.Ordinal))
+                return Result.Failure<AccountSummaryDto>(ApplicationError.Forbidden(
+                    "ACCOUNT.FORBIDDEN", "Bạn chỉ được tạo tài khoản Staff. Cần quyền gán vai trò để chọn vai trò khác."));
+            if (!await CanGrantAsync(requester, [role.Id], cancellationToken))
+                return Result.Failure<AccountSummaryDto>(PrivilegeExceeded());
         }
 
         var useDefaultPassword = request.UseDefaultPassword ?? request.Password is null;
@@ -732,7 +694,7 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         {
             AccountId = accountId,
             Account = account,
-            RoleId = roleId
+            RoleId = role.Id
         });
 
         unitOfWork.AuthRepository.AddAccount(account);
@@ -747,11 +709,9 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Conflict("ACCOUNT.IDENTITY_EXISTS", "Email, tên đăng nhập hoặc số điện thoại đã được sử dụng."));
         }
 
-        var roleCode = roleId == Role.AdminRoleId ? "Admin"
-            : roleId == Role.ManagerRoleId ? "Manager" : "Staff";
         return Result.Success(new AccountSummaryDto(
             account.Id, account.FullName, account.Email, account.PhoneNumber,
-            account.AccountType.ToString(), account.Status.ToString(), [roleCode], account.CreatedAt,
+            account.AccountType.ToString(), account.Status.ToString(), [role.Code], account.CreatedAt,
             Username: account.Username));
     }
 
@@ -767,16 +727,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Unauthorized("ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
         }
 
-        var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-        var isManager = requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId);
-        if (!isAdmin && !isManager)
-        {
-            return Result.Failure<AccountSummaryDto>(
-                ApplicationError.Forbidden("ACCOUNT.FORBIDDEN", "Bạn không có quyền xem tài khoản."));
-        }
-
         var account = await unitOfWork.AuthRepository.GetByIdAsync(accountId, cancellationToken);
-        if (account is null || (!isAdmin && !IsStaffOnly(account)))
+        if (account is null || !CanManage(requester, account))
         {
             return Result.Failure<AccountSummaryDto>(
                 ApplicationError.NotFound("ACCOUNT.NOT_FOUND", "Không tìm thấy tài khoản."));
@@ -794,18 +746,15 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
         string? role,
         CancellationToken cancellationToken = default)
     {
-        Guid? roleId = role?.Trim().ToUpperInvariant() switch
+        Guid? roleId = null;
+        if (!string.IsNullOrWhiteSpace(role))
         {
-            null or "" => null,
-            "ADMIN" => Role.AdminRoleId,
-            "MANAGER" => Role.ManagerRoleId,
-            "STAFF" => Role.StaffRoleId,
-            "CUSTOMER" => Role.CustomerRoleId,
-            _ => Guid.Empty
-        };
-        if (roleId == Guid.Empty)
-            return Result.Failure<PagedResponse<AccountSummaryDto>>(ApplicationError.Validation(
-                "ACCOUNT.INVALID_ROLE", "Vai trò lọc phải là Admin, Manager, Staff hoặc Customer."));
+            var roles = await unitOfWork.AuthRepository.GetRolesAsync(cancellationToken);
+            roleId = roles.Find(item => string.Equals(item.Code, role.Trim(), StringComparison.OrdinalIgnoreCase))?.Id;
+            if (roleId is null)
+                return Result.Failure<PagedResponse<AccountSummaryDto>>(ApplicationError.Validation(
+                    "ACCOUNT.INVALID_ROLE", "Vai trò lọc không tồn tại."));
+        }
 
         var requester = await unitOfWork.AuthRepository.GetListRequesterAsync(requesterAccountId, cancellationToken);
         if (requester is null || requester.Status != AccountStatus.Active || requester.EmailVerifiedAt is null)
@@ -814,16 +763,8 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
                 ApplicationError.Unauthorized("ACCOUNT.UNAUTHORIZED", "Tài khoản không còn hiệu lực."));
         }
 
-        var isAdmin = requester.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
-        var isManager = requester.AccountRoles.Any(ar => ar.RoleId == Role.ManagerRoleId);
-        if (!isAdmin && !isManager)
-        {
-            return Result.Failure<PagedResponse<AccountSummaryDto>>(
-                ApplicationError.Forbidden("ACCOUNT.FORBIDDEN", "Bạn không có quyền xem danh sách tài khoản."));
-        }
-
         var page = await unitOfWork.AuthRepository.GetPagedAccountsAsync(
-            paging, search, accountType, status, staffOnly: !isAdmin, roleId, cancellationToken);
+            paging, search, accountType, status, staffOnly: !IsAdmin(requester), roleId, cancellationToken);
         var items = page.Items.Select(MapToSummary).ToList();
         return Result.Success(new PagedResponse<AccountSummaryDto>(
             items, page.Page, page.PageSize, page.TotalCount));
@@ -858,10 +799,36 @@ public sealed class AccountManagementService(IUnitOfWork unitOfWork, IPasswordHa
             MapToSummary(account).Roles);
     }
 
-    private static bool IsStaffOnly(Account account) =>
-        account.AccountType == AccountType.Internal
-        && account.AccountRoles.Any(ar => ar.RoleId == Role.StaffRoleId)
+    private static bool IsAdmin(Account account) => account.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId);
+
+    /// <summary>Admin quản lý mọi tài khoản; người khác chỉ quản lý tài khoản nội bộ dưới cấp Manager.</summary>
+    private static bool CanManage(Account requester, Account account) => IsAdmin(requester)
+        || account.AccountType == AccountType.Internal
         && !account.AccountRoles.Any(ar => ar.RoleId == Role.AdminRoleId || ar.RoleId == Role.ManagerRoleId);
+
+    private static Role? FindInternalRole(List<Role> roles, string? code) => roles.Find(role =>
+        role.Id != Role.CustomerRoleId && string.Equals(role.Code, code?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private static ApplicationError PrivilegeExceeded() => ApplicationError.Forbidden(
+        "ACCOUNT.PRIVILEGE_EXCEEDED", "Vai trò hoặc tài khoản này có quyền mà bạn không có. Chỉ Admin được thực hiện.");
+
+    /// <summary>Chỉ được trao vai trò có quyền nằm trong số quyền mình đang có; vai trò Admin chỉ Admin trao được.</summary>
+    private async Task<bool> CanGrantAsync(Account requester, Guid[] roleIds, CancellationToken cancellationToken)
+    {
+        if (IsAdmin(requester) || roleIds.Length == 0) return true;
+        if (roleIds.Contains(Role.AdminRoleId)) return false;
+        return await HoldsAllAsync(requester,
+            await unitOfWork.AuthRepository.GetRolePermissionCodesAsync(roleIds, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Đổi mật khẩu hoặc email là chiếm được tài khoản, nên tài khoản đích không được có quyền cao hơn.</summary>
+    private async Task<bool> CoversPermissionsOfAsync(Account requester, Account account, CancellationToken cancellationToken) =>
+        IsAdmin(requester) || await HoldsAllAsync(requester,
+            await unitOfWork.AuthRepository.GetEffectivePermissionsAsync(account.Id, cancellationToken), cancellationToken);
+
+    private async Task<bool> HoldsAllAsync(Account requester, List<string> codes, CancellationToken cancellationToken) =>
+        codes.Except(await unitOfWork.AuthRepository.GetEffectivePermissionsAsync(requester.Id, cancellationToken),
+            StringComparer.Ordinal).FirstOrDefault() is null;
 
     private static bool IsRootAdmin(Account account) =>
         account.AccountType == AccountType.Internal

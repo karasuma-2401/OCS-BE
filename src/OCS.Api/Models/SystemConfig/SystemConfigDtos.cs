@@ -12,12 +12,11 @@ public sealed record SystemConfigDto(
     decimal EarlyWithdrawalFeeRate,
     int PayoutAutoConfirmHours,
     string Version,
-    string ConsignmentExpiryHandling = "Return");
+    string ConsignmentExpiryHandling = "Return",
+    int AppointmentSlotMaxCustomers = 5);
 
 /// <summary>Giá trị điền sẵn khi lập hợp đồng ký gửi, dùng chung cho mọi mẫu.</summary>
-public sealed record ContractDefaultsDto(int ConsignmentDurationDays, string ExpiryHandling, string Version);
-
-public sealed record UpdateContractDefaultsRequest(int ConsignmentDurationDays, string? ExpiryHandling, string? Version);
+public sealed record ContractDefaultsDto(int ConsignmentDurationDays, string ExpiryHandling);
 
 public sealed record ReceptionDefaultsDto(
     int ConsignmentDurationDays,
@@ -29,4 +28,6 @@ public sealed record UpdateSystemConfigRequest(
     CommissionTierRatesDto CommissionTierRates,
     decimal EarlyWithdrawalFeeRate,
     int PayoutAutoConfirmHours,
-    string Version);
+    string Version,
+    string? ConsignmentExpiryHandling = null,
+    int? AppointmentSlotMaxCustomers = null);

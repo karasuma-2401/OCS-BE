@@ -9,7 +9,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/consignments/{contractId:guid}/document")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [Authorize(Policy = PermissionCatalog.AppointmentsStaffReception)]
 public sealed class ConsignmentDocumentsController(AppDbContext db) : ControllerBase
 {

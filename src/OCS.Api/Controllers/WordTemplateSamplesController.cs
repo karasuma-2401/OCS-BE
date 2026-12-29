@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using OCS.Api.Authorization;
 using OCS.Api.Context;
 using OCS.Api.Entities;
 using OCS.Api.Models.Contracts;
@@ -14,7 +15,7 @@ namespace OCS.Api.Controllers;
 /// <summary>Tải và kiểm tra các ô thông tin trong mẫu Word.</summary>
 [ApiController]
 [Route("api/word-template-samples")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class WordTemplateSamplesController(AppDbContext db) : ControllerBase
 {
@@ -74,7 +75,7 @@ public sealed class WordTemplateSamplesController(AppDbContext db) : ControllerB
 
     /// <summary>Lưu bản nháp sau khi kiểm tra, không kích hoạt thay thế mẫu đang dùng.</summary>
     [HttpPut("{kind}/saved")]
-    [Authorize(Roles = "Admin,Manager")]
+    [Authorize(Policy = PermissionCatalog.ContractTemplatesManage)]
     [RequestSizeLimit(2_200_000)]
     public async Task<IActionResult> Save(string kind, IFormFile file, [FromForm] string version, CancellationToken cancellationToken)
     {

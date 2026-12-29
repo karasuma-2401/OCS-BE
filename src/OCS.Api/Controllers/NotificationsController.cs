@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Extensions;
 using OCS.Api.Interfaces.Services;
@@ -14,7 +15,8 @@ namespace OCS.Api.Controllers;
 public sealed class NotificationsController(
     INotificationService notificationService,
     IFcmService fcmService,
-    IHostEnvironment hostEnvironment) : ControllerBase
+    IHostEnvironment hostEnvironment,
+    IAuthorizationService authorization) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> GetMyNotifications(
@@ -116,7 +118,7 @@ public sealed class NotificationsController(
             return Unauthorized();
         }
 
-        var isStaffOrAdmin = User.IsInRole("Admin") || User.IsInRole("Manager") || User.IsInRole("Staff");
+        var isStaffOrAdmin = (await authorization.AuthorizeAsync(User, AuthorizationPolicies.ShopAccess)).Succeeded;
         if (hostEnvironment.IsProduction() && !isStaffOrAdmin)
         {
             return Forbid();

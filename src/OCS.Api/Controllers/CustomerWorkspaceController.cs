@@ -8,7 +8,7 @@ namespace OCS.Api.Controllers;
 
 [ApiController]
 [Route("api/shop/customers")]
-[Authorize(Roles = "Admin,Manager,Staff")]
+[Authorize(Policy = AuthorizationPolicies.ShopAccess)]
 [Authorize(Policy = PermissionCatalog.CustomersRead)]
 [Authorize(Policy = PermissionCatalog.ScreenCustomers)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

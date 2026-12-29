@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using System.Security.Claims;
+using OCS.Api.Authorization;
 using OCS.Api.Consts;
 using OCS.Api.Context;
 using OCS.Api.Controllers;
@@ -39,10 +40,10 @@ public sealed class ContractTemplateTests
     }
 
     [Fact]
-    public void ContractListIsRestrictedToManagersAndAdmins()
+    public void ContractListRequiresItsOwnPermission()
     {
         var authorization = typeof(ContractManagementController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().Single();
-        Assert.Equal("Admin,Manager", authorization.Roles);
+        Assert.Equal(PermissionCatalog.ContractsRead, authorization.Policy);
     }
     [Fact]
     public async Task TemplateCanBePreviewedAndSavedWithConcurrencyProtection()
@@ -256,25 +257,10 @@ public sealed class ContractTemplateTests
     }
 
     [Fact]
-    public void ManagementControllerRestrictsAllActionsToAdminOrManager()
+    public void ManagementControllerRequiresTemplatePermissionForAllActions()
     {
         var authorization = typeof(ContractTemplateController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().Single();
-        Assert.Equal("Admin,Manager", authorization.Roles);
-    }
-
-    [Theory]
-    [InlineData("Staff", false)]
-    [InlineData("Customer", false)]
-    [InlineData("Manager", true)]
-    [InlineData("Admin", true)]
-    public async Task ManagementPolicyAllowsOnlyManagersAndAdmins(string role, bool expected)
-    {
-        var services = new ServiceCollection().AddLogging().AddAuthorization().BuildServiceProvider();
-        var data = typeof(ContractTemplateController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<IAuthorizeData>();
-        var policy = await AuthorizationPolicy.CombineAsync(services.GetRequiredService<IAuthorizationPolicyProvider>(), data);
-        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test"));
-        var result = await services.GetRequiredService<IAuthorizationService>().AuthorizeAsync(user, null, policy!);
-        Assert.Equal(expected, result.Succeeded);
-        await services.DisposeAsync();
+        Assert.Equal(PermissionCatalog.ContractTemplatesManage, authorization.Policy);
+        Assert.Null(authorization.Roles);
     }
 }

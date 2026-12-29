@@ -29,7 +29,7 @@ public sealed class StorageController(
     private readonly R2Options _r2Options = r2Options.Value;
 
     [HttpPost("upload")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     [RequestSizeLimit(12 * 1024 * 1024)]
     public async Task<IActionResult> Upload(
         IFormFile? file,
@@ -147,12 +147,6 @@ public sealed class StorageController(
                 });
             }
 
-            var isStaffOrAdmin = user.IsInRole("Admin") || user.IsInRole("Manager") || user.IsInRole("Staff");
-            if (!isStaffOrAdmin)
-            {
-                return Forbid();
-            }
-
             if (authorization is not null)
             {
                 var canReadInspection =
@@ -213,7 +207,7 @@ public sealed class StorageController(
     }
 
     [HttpDelete("{**key}")]
-    [Authorize(Roles = "Admin,Manager,Staff")]
+    [Authorize(Policy = AuthorizationPolicies.ShopAccess)]
     public IActionResult DeleteFile(
         string key)
     {

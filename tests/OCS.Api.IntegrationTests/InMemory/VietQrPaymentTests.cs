@@ -17,14 +17,14 @@ namespace OCS.Api.IntegrationTests;
 public sealed class VietQrPaymentTests
 {
     [Fact]
-    public void PosPaymentsControllerRequiresInternalRolesAndScreenPosPermission()
+    public void PosPaymentsControllerRequiresShopAccessAndScreenPosPermission()
     {
         var attributes = typeof(PosPaymentsController)
             .GetCustomAttributes(typeof(AuthorizeAttribute), true)
             .Cast<AuthorizeAttribute>()
             .ToArray();
 
-        Assert.Contains(attributes, attr => attr.Roles == "Admin,Manager,Staff");
+        Assert.Contains(attributes, attr => attr.Policy == AuthorizationPolicies.ShopAccess);
         Assert.Contains(attributes, attr => attr.Policy == PermissionCatalog.ScreenPos);
     }
 
